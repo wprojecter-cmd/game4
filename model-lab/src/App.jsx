@@ -341,6 +341,7 @@ export default function App() {
           <p>{selected?.credit}</p>
           <div className="license">{selected?.license} <span>·</span> {selected?.author}</div>
           <a href={selected?.source} target="_blank" rel="noreferrer">ИСТОЧНИК И ЛИЦЕНЗИЯ ↗</a>
+          <a className="download-model" href={selected ? "/api/models/" + encodeURIComponent(selected.id) + "/download" : undefined} download>↓ СКАЧАТЬ МОДЕЛЬ (.ZIP)</a>
         </div>
         <div className="tools">
           <div className="section-label">ИНСТРУМЕНТЫ СЦЕНЫ</div>
