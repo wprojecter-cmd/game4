@@ -16,10 +16,12 @@ Cesium.IonImageryProvider.fromAssetId(2).then(async imagery=>{
 if(v.isDestroyed())return;
 v.imageryLayers.removeAll();
 v.imageryLayers.addImageryProvider(imagery);
+let buildings=null;
+const replacementPolygons=[];
 try{
 const buildingImagery=await Cesium.IonImageryProvider.fromAssetId(2);
 if(v.isDestroyed())return;
-const buildings=await Cesium.createOsmBuildingsAsync({enableShowOutline:false,showOutline:false});
+buildings=await Cesium.createOsmBuildingsAsync({enableShowOutline:false,showOutline:false});
 if(v.isDestroyed())return;
 buildings.imageryLayers.addImageryProvider(buildingImagery);
 buildings.customShader=windowShader;
@@ -32,7 +34,7 @@ if(v.isDestroyed())return;
 cityTileset.maximumScreenSpaceError=2;
 cityTileset.customShader=windowShader;
 v.scene.primitives.add(cityTileset);
-buildings.clippingPolygons=new Cesium.ClippingPolygonCollection({polygons:[new Cesium.ClippingPolygon({positions:Cesium.Cartesian3.fromDegreesArray([37.526,55.745,37.531,55.740,37.543,55.741,37.548,55.747,37.545,55.755,37.532,55.756,37.526,55.751])})]});
+replacementPolygons.push(new Cesium.ClippingPolygon({positions:Cesium.Cartesian3.fromDegreesArray([37.526,55.745,37.531,55.740,37.543,55.741,37.548,55.747,37.545,55.755,37.532,55.756,37.526,55.751])}));
 setMessage("Фотореалистичная модель Москва-Сити загружена; здания OSM скрыты в зоне замены.");
 }catch(cityError){
 console.error("Moscow-City tileset failed:",cityError);
@@ -55,6 +57,11 @@ if(v.isDestroyed())return null;
 tileset.maximumScreenSpaceError=1.5;
 tileset.customShader=windowShader;
 v.scene.primitives.add(tileset);
+if(item.name==="МГУ"){
+replacementPolygons.push(new Cesium.ClippingPolygon({positions:Cesium.Cartesian3.fromDegreesArray([37.5260,55.7018,37.5340,55.7018,37.5340,55.7048,37.5260,55.7048])}));
+}else if(item.name==="Останкинская башня"){
+replacementPolygons.push(new Cesium.ClippingPolygon({positions:Cesium.Cartesian3.fromDegreesArray([37.6100,55.8190,37.6134,55.8190,37.6134,55.8208,37.6100,55.8208])}));
+}
 console.info(item.name+" loaded from Cesium ion:",item.assetId);
 return item.name;
 }));
@@ -62,6 +69,10 @@ if(!v.isDestroyed()){
 const loadedLandmarks=landmarkResults.filter(result=>result.status==="fulfilled"&&result.value).map(result=>result.value);
 const failedLandmarks=landmarkResults.filter(result=>result.status==="rejected");
 failedLandmarks.forEach(result=>console.error("Landmark tileset failed:",result.reason));
+if(buildings&&replacementPolygons.length){
+buildings.clippingPolygons=new Cesium.ClippingPolygonCollection({polygons:replacementPolygons});
+console.info("OSM duplicate buildings clipped in replacement zones:",replacementPolygons.length);
+}
 if(loadedLandmarks.length)setMessage("3D-модели загружены: "+loadedLandmarks.join(", ")+".");
 if(failedLandmarks.length)setMessage("Не удалось загрузить одну или несколько моделей. Проверь Asset ID и доступ Cesium ion.");
 }
