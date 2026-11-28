@@ -155,7 +155,7 @@ app.get("/api/models/:id/download", async (req, res) => {
       modelDir = path.join(PUBLIC_DIR, "models", "ostankino");
       downloadName = "ostankino-tower.zip";
     } else if (id === "cesium-man") {
-      modelDir = path.join(PUBLIC_DIR, "models");
+      modelDir = path.join(PUBLIC_DIR, "models", "cesium-man.glb");
       downloadName = "cesium-man.zip";
     } else if (/^import-[a-f0-9]{32}-[a-f0-9]{8}$/.test(id)) {
       const entries = await fs.readdir(IMPORT_DIR, { withFileTypes: true });
