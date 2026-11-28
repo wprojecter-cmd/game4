@@ -145,6 +145,81 @@ function runImporter(url, outputRoot, onProgress, onDiagnostic) {
 
 app.get("/health", (_req, res) => res.json({ ok: true, service: "model-lab" }));
 
+app.get("/api/models/:id/download", async (req, res) => {
+  const id = String(req.params.id || "");
+  let modelDir = null;
+  let downloadName = "3d-model.zip";
+
+  try {
+    if (id === "ostankino") {
+      modelDir = path.join(PUBLIC_DIR, "models", "ostankino");
+      downloadName = "ostankino-tower.zip";
+    } else if (id === "cesium-man") {
+      modelDir = path.join(PUBLIC_DIR, "models");
+      downloadName = "cesium-man.zip";
+    } else if (/^import-[a-f0-9]{32}-[a-f0-9]{8}$/.test(id)) {
+      const entries = await fs.readdir(IMPORT_DIR, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const dir = path.join(IMPORT_DIR, entry.name);
+        try {
+          const metadata = JSON.parse(await fs.readFile(path.join(dir, "model.json"), "utf8"));
+          if (metadata.id === id) {
+            modelDir = dir;
+            downloadName = (String(metadata.name || "3d-model").replace(/[^a-z0-9а-яё_-]+/gi, "-").replace(/^-|-$/g, "").slice(0, 70) || "3d-model") + ".zip";
+            break;
+          }
+        } catch { /* Ignore incomplete imports. */ }
+      }
+    }
+
+    if (!modelDir) return res.status(404).json({ error: "Модель не найдена." });
+    await fs.access(modelDir);
+
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "model-lab-download-"));
+    const archivePath = path.join(tempDir, "model.zip");
+    const zipScript = [
+      "import pathlib, sys, zipfile",
+      "root = pathlib.Path(sys.argv[1]).resolve()",
+      "target = pathlib.Path(sys.argv[2])",
+      "with zipfile.ZipFile(target, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:",
+      "  files = [root] if root.is_file() else sorted(p for p in root.rglob('*') if p.is_file())",
+      "  for item in files:",
+      "    archive.write(item, item.name if root.is_file() else item.relative_to(root).as_posix())"
+    ].join("\n");
+
+    const child = spawn(PYTHON, ["-c", zipScript, modelDir, archivePath], {
+      env: { ...process.env, PYTHONUNBUFFERED: "1" },
+      stdio: ["ignore", "ignore", "pipe"]
+    });
+    let diagnostic = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => { diagnostic = (diagnostic + chunk).slice(-2000); });
+    child.on("error", async (error) => {
+      await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+      if (!res.headersSent) res.status(500).json({ error: "Не удалось запустить архиватор: " + error.message });
+    });
+    child.on("close", async (code) => {
+      if (code !== 0) {
+        await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+        if (!res.headersSent) res.status(500).json({ error: "Не удалось создать ZIP-архив. " + diagnostic });
+        return;
+      }
+      try {
+        await fs.access(archivePath);
+        res.download(archivePath, downloadName, async () => {
+          await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+        });
+      } catch (error) {
+        await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+        if (!res.headersSent) res.status(500).json({ error: "Ошибка подготовки скачивания: " + error.message });
+      }
+    });
+  } catch (error) {
+    if (!res.headersSent) res.status(500).json({ error: error.message || "Ошибка подготовки архива." });
+  }
+});
+
 app.get("/api/models", async (_req, res) => {
   try {
     const entries = await fs.readdir(IMPORT_DIR, { withFileTypes: true });
