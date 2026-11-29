@@ -15,12 +15,13 @@ useEffect(()=>{if(!host.current)return;Cesium.Ion.defaultAccessToken=import.meta
 let lakhtaModel=null;
 Cesium.Model.fromGltfAsync({
 url:"/models/lakhta/Lakhta_Center.gltf",
-modelMatrix:Cesium.Transforms.headingPitchRollToFixedFrame(Cesium.Cartesian3.fromDegrees(30.176,59.987,12),new Cesium.HeadingPitchRoll(Cesium.Math.toRadians(180),0,0)),
+modelMatrix:Cesium.Transforms.headingPitchRollToFixedFrame(Cesium.Cartesian3.fromDegrees(30.176,59.987,12),new Cesium.HeadingPitchRoll(Cesium.Math.toRadians(90),0,0)),
 scale:1,
 minimumPixelSize:0
 }).then(model=>{
 if(v.isDestroyed()){model.destroy();return;}
 lakhtaModel=model;
+model.customShader=windowShader;
 v.scene.primitives.add(model);
 console.info("Lakhta Center original glTF loaded.");
 setMessage("Оригинальная 3D-модель Лахта Центра загружена.");
@@ -35,8 +36,12 @@ v.imageryLayers.addImageryProvider(imagery);
 let buildings=null;
 const replacementPolygons=[new Cesium.ClippingPolygon({positions:Cesium.Cartesian3.fromDegreesArray([30.1733,59.9857,30.1787,59.9857,30.1790,59.9870,30.1782,59.9884,30.1738,59.9884,30.1730,59.9870])})];
 try{
+const buildingImagery=await Cesium.IonImageryProvider.fromAssetId(2);
+if(v.isDestroyed())return;
 buildings=await Cesium.createOsmBuildingsAsync({enableShowOutline:false,showOutline:false});
 if(v.isDestroyed())return;
+buildings.imageryLayers.addImageryProvider(buildingImagery);
+buildings.customShader=windowShader;
 v.scene.primitives.add(buildings);
 const cityAssetId=Number(import.meta.env.VITE_MOSCOW_CITY_ION_ASSET_ID);
 if(Number.isInteger(cityAssetId)&&cityAssetId>0){
