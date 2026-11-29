@@ -46,11 +46,11 @@ export default function Radar({ onBack }) {
     <section style={panel}>
       <div style={{ color: "#c9ff55", font: "10px 'DM Mono',monospace", letterSpacing: 1.5 }}>OUTGOING REQUEST</div>
       <p style={{ ...mono, marginBottom: 4 }}>POST https://data-feed.flightradar24.com/fr24.feed.api.v1.Feed/LiveFeed</p>
-      <p style={mono}>Content-Type: application/grpc-web+proto{"\n"}Authorization: Bearer fictional_token{"\n"}x-grpc-web: 1{"\n"}x-user-agent: grpc-web-javascript/0.1</p>
+      <p style={mono}>Content-Type: application/grpc-web+proto{"\n"}Authorization: Bearer [скрыто — FR24_LIVEFEED_BEARER из Render]{"\n"}x-grpc-web: 1{"\n"}x-user-agent: grpc-web-javascript/0.1</p>
       <div style={{ color: "#9ba79c", fontSize: 11, marginTop: 12 }}>Protobuf payload · {REQUEST_HEX.length / 2} bytes</div>
       <pre style={{ ...mono, background: "#080c0a", borderRadius: 6, padding: 12, maxHeight: 130, overflow: "auto" }}>{REQUEST_HEX}</pre>
       <button disabled={busy} onClick={send} style={{ background: "#c9ff55", color: "#11170a", border: 0, borderRadius: 6, padding: "12px 18px", fontWeight: 800, cursor: busy ? "wait" : "pointer", opacity: busy ? .6 : 1 }}>{busy ? "ОТПРАВКА..." : "ОТПРАВИТЬ РЕАЛЬНЫЙ POST"}</button>
-      <p style={{ color: "#9ba79c", fontSize: 11, lineHeight: 1.6 }}>Запрос уходит с backend GAME4 на указанный endpoint. Bearer-токен всегда фиктивный; реальные cookies и данные сессии не используются. Сервер FR24 может отклонить запрос.</p>
+      <p style={{ color: "#9ba79c", fontSize: 11, lineHeight: 1.6 }}>Запрос уходит с backend GAME4 на указанный endpoint. Bearer берётся из FR24_LIVEFEED_BEARER в Environment backend Render; если переменная не задана, используется fictional_token. Значение токена не показывается в интерфейсе. Не добавляйте реальные cookies или данные сессии.</p>
       {error && <div style={{ color: "#ffaaaa", background: "#351b1b", padding: 12, borderRadius: 6, fontSize: 12 }}>{error}</div>}
     </section>
     {result && <section style={panel}>
