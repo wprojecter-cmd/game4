@@ -150,15 +150,15 @@ export async function addMoscowMetroPilot(viewer, onEnter, onStatus) {
     .filter(x => x.match);
   if (mapped.length < 2) throw new Error("Не удалось сопоставить станции с геометрией красной линии.");
   let pair = null;
+  let points = null;
   let farthest = 0;
   for (let i = 0; i < mapped.length; i++) for (let j = i + 1; j < mapped.length; j++) {
-    const a = Cesium.Cartesian3.fromDegrees(mapped[i].station.lon, mapped[i].station.lat);
-    const b = Cesium.Cartesian3.fromDegrees(mapped[j].station.lon, mapped[j].station.lat);
-    const d = Cesium.Cartesian3.distance(a, b);
-    if (d > farthest) { farthest = d; pair = [mapped[i], mapped[j]]; }
+    const candidate = shortestTrack(graph, mapped[i].match.key, mapped[j].match.key);
+    if (!candidate || candidate.length < 3) continue;
+    const length = makeDistancePath(candidate).length;
+    if (length > farthest) { farthest = length; pair = [mapped[i], mapped[j]]; points = candidate; }
   }
-  const points = shortestTrack(graph, pair[0].match.key, pair[1].match.key);
-  if (!points || points.length < 3) throw new Error("Геометрия красной линии пока не образует непрерывный маршрут.");
+  if (!pair || !points) throw new Error("Не найден непрерывный участок красной линии между станциями.");
   const path = makeDistancePath(points);
   if (path.length < 1000) throw new Error("Маршрут метро получился слишком коротким.");
   const stopDistances = mapped.map(({ station }) => {
@@ -176,8 +176,8 @@ export async function addMoscowMetroPilot(viewer, onEnter, onStatus) {
   if (viewer.isDestroyed()) { tileset.destroy(); return () => {}; }
   tileset.maximumScreenSpaceError = 2;
   tileset.maximumMemoryUsage = 128;
+  tileset.__moscowMetroTrain = true;
   viewer.scene.primitives.add(tileset);
-  await tileset.readyPromise;
   const sourceCenter = Cesium.Cartesian3.clone(tileset.boundingSphere.center);
   const sourceFrame = Cesium.Transforms.eastNorthUpToFixedFrame(sourceCenter);
   const inverseSourceFrame = Cesium.Matrix4.inverse(sourceFrame, new Cesium.Matrix4());
