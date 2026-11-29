@@ -15,7 +15,7 @@ useEffect(()=>{if(!host.current)return;Cesium.Ion.defaultAccessToken=import.meta
 let lakhtaModel=null;
 Cesium.Model.fromGltfAsync({
 url:"/models/lakhta/Lakhta_Center.gltf",
-modelMatrix:Cesium.Transforms.headingPitchRollToFixedFrame(Cesium.Cartesian3.fromDegrees(30.176,59.987,12),new Cesium.HeadingPitchRoll(Cesium.Math.toRadians(90),0,0)),
+modelMatrix:Cesium.Transforms.eastNorthUpToFixedFrame(Cesium.Cartesian3.fromDegrees(30.176,59.987,0)),
 scale:1,
 minimumPixelSize:0
 }).then(model=>{
@@ -34,7 +34,7 @@ if(v.isDestroyed())return;
 v.imageryLayers.removeAll();
 v.imageryLayers.addImageryProvider(imagery);
 let buildings=null;
-const replacementPolygons=[new Cesium.ClippingPolygon({positions:Cesium.Cartesian3.fromDegreesArray([30.1733,59.9857,30.1787,59.9857,30.1790,59.9870,30.1782,59.9884,30.1738,59.9884,30.1730,59.9870])})];
+const replacementPolygons=[];
 try{
 const buildingImagery=await Cesium.IonImageryProvider.fromAssetId(2);
 if(v.isDestroyed())return;
