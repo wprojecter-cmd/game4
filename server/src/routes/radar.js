@@ -8,9 +8,11 @@ const MAX_RESPONSE_BYTES = 1024 * 1024;
 const TIMEOUT_MS = 12_000;
 
 // Deliberately fixed demo credentials. Do not configure real account/session tokens here.
-const DEMO_BEARER = "fictional_token";
-const DEMO_DEVICE_ID = "web-00000000-0000-4000-8000-000000000000";
-const DEMO_PLATFORM = "web-radar-lab";
+// Optional Render environment configuration. Values are never returned to the client or logs.
+// Keep the bearer value fictional unless you are explicitly testing with an authorized test credential.
+const DEMO_BEARER = process.env.FR24_LIVEFEED_BEARER?.trim() || "fictional_token";
+const DEMO_DEVICE_ID = process.env.FR24_DEVICE_ID?.trim() || "web-00000000-0000-4000-8000-000000000000";
+const DEMO_PLATFORM = process.env.FR24_PLATFORM?.trim() || "web-radar-lab";
 
 function readVarint(buffer, state) {
   let value = 0n;
@@ -186,9 +188,12 @@ router.post("/livefeed-probe", requireAuth, async (_req, res) => {
         contentType: "application/grpc-web+proto",
         byteLength: requestBytes.length,
         hex: REQUEST_HEX,
-        authorization: "Bearer [REDACTED — fixed fictional placeholder]",
+        authorization: "Bearer [REDACTED]",
+        bearerConfigured: Boolean(process.env.FR24_LIVEFEED_BEARER?.trim()),
         deviceId: DEMO_DEVICE_ID,
-        platform: DEMO_PLATFORM
+        platform: DEMO_PLATFORM,
+        deviceIdConfigured: Boolean(process.env.FR24_DEVICE_ID?.trim()),
+        platformConfigured: Boolean(process.env.FR24_PLATFORM?.trim())
       },
       payloadValidation: validation,
       response: {
