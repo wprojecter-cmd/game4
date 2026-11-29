@@ -117,6 +117,17 @@ function validateGrpcWebProtobuf(hex) {
 }
 
 router.post("/livefeed-probe", requireAuth, async (_req, res) => {
+  // Safety gate: this lab only sends requests with the exact fictional placeholder.
+  // Any non-demo bearer value configured in Render is rejected before network I/O.
+  if (DEMO_BEARER !== "fictional_token") {
+    return res.status(403).json({
+      ok: false,
+      stage: "credential-safety-check",
+      message: "Запрос заблокирован: разрешён только Bearer fictional_token. Значение из FR24_LIVEFEED_BEARER не отправлено.",
+      bearerRejected: true
+    });
+  }
+
   const startedAt = Date.now();
   let requestBytes;
   let validation;
