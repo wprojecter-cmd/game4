@@ -28,8 +28,42 @@ setMessage("Оригинальная 3D-модель Лахта Центра з�
 }).catch(error=>{
 console.error("Lakhta Center glTF failed to load:",error);
 setMessage("Не удалось загрузить Лахта Центр. Проверь файлы модели в /models/lakhta/.");
-});
-if(import.meta.env.VITE_CESIUM_ION_TOKEN){Cesium.IonImageryProvider.fromAssetId(2).then(async imagery=>{if(v.isDestroyed())return;v.imageryLayers.removeAll();v.imageryLayers.addImageryProvider(imagery);try{const buildingImagery=await Cesium.IonImageryProvider.fromAssetId(2);if(v.isDestroyed())return;const buildings=await Cesium.createOsmBuildingsAsync({enableShowOutline:false,showOutline:false});if(v.isDestroyed())return;buildings.imageryLayers.addImageryProvider(buildingImagery);buildings.customShader=windowShader;v.scene.primitives.add(buildings);const cityAssetId=Number(import.meta.env.VITE_MOSCOW_CITY_ION_ASSET_ID);if(Number.isInteger(cityAssetId)&&cityAssetId>0){try{const cityTileset=await Cesium.Cesium3DTileset.fromIonAssetId(cityAssetId);if(v.isDestroyed())return;cityTileset.maximumScreenSpaceError=2;cityTileset.customShader=windowShader;v.scene.primitives.add(cityTileset);buildings.clippingPolygons=new Cesium.ClippingPolygonCollection({polygons:[new Cesium.ClippingPolygon({positions:Cesium.Cartesian3.fromDegreesArray([37.526,55.745,37.531,55.740,37.543,55.741,37.548,55.747,37.545,55.755,37.532,55.756,37.526,55.751])})]});setMessage("Фотореалистичная модель Москва-Сити загружена; здания OSM скрыты в зоне замены.");}catch(cityError){console.error("Moscow-City tileset failed:",cityError);setMessage("Не удалось загрузить модель Москва-Сити. Стандартные здания оставлены без изменений.");}}else setMessage("Спутниковые текстуры и освещение окон подключены. Для замены всего Москва-Сити добавь VITE_MOSCOW_CITY_ION_ASSET_ID после загрузки геопривязанной модели в Cesium ion.");
+});if(import.meta.env.VITE_CESIUM_ION_TOKEN){
+Cesium.IonImageryProvider.fromAssetId(2).then(async imagery=>{
+if(v.isDestroyed())return;
+v.imageryLayers.removeAll();
+v.imageryLayers.addImageryProvider(imagery);
+let buildings=null;
+const replacementPolygons=[];
+try{
+const buildingImagery=await Cesium.IonImageryProvider.fromAssetId(2);
+if(v.isDestroyed())return;
+buildings=await Cesium.createOsmBuildingsAsync({enableShowOutline:false,showOutline:false});
+if(v.isDestroyed())return;
+buildings.imageryLayers.addImageryProvider(buildingImagery);
+buildings.customShader=windowShader;
+v.scene.primitives.add(buildings);
+const cityAssetId=Number(import.meta.env.VITE_MOSCOW_CITY_ION_ASSET_ID);
+if(Number.isInteger(cityAssetId)&&cityAssetId>0){
+try{
+const cityTileset=await Cesium.Cesium3DTileset.fromIonAssetId(cityAssetId);
+if(v.isDestroyed())return;
+cityTileset.maximumScreenSpaceError=2;
+cityTileset.customShader=windowShader;
+v.scene.primitives.add(cityTileset);
+replacementPolygons.push(new Cesium.ClippingPolygon({positions:Cesium.Cartesian3.fromDegreesArray([37.526,55.745,37.531,55.740,37.543,55.741,37.548,55.747,37.545,55.755,37.532,55.756,37.526,55.751])}));
+setMessage("Фотореалистичная модель Москва-Сити загружена; здания OSM скрыты в зоне замены.");
+}catch(cityError){
+console.error("Moscow-City tileset failed:",cityError);
+setMessage("Не удалось загрузить модель Москва-Сити. Стандартные здания оставлены без изменений.");
+}
+}else{
+setMessage("Спутниковые текстуры и освещение окон подключены. Для замены всего Москва-Сити добавь VITE_MOSCOW_CITY_ION_ASSET_ID после загрузки геопривязанной модели в Cesium ion.");
+}
+}catch(e){
+console.error("Building imagery draping failed:",e);
+setMessage("Здания загружены, но наложение спутниковых текстур не удалось. Проверь Cesium Ion.");
+}
 const landmarkAssets=[
 {name:"МГУ",assetId:Number(import.meta.env.VITE_CESIUM_MSU_ASSET_ID)},
 {name:"Останкинская башня",assetId:Number(import.meta.env.VITE_CESIUM_OSTANKINO_ASSET_ID)}
@@ -40,6 +74,11 @@ if(v.isDestroyed())return null;
 tileset.maximumScreenSpaceError=1.5;
 tileset.customShader=windowShader;
 v.scene.primitives.add(tileset);
+if(item.name==="МГУ"){
+replacementPolygons.push(new Cesium.ClippingPolygon({positions:Cesium.Cartesian3.fromDegreesArray([37.5260,55.7018,37.5340,55.7018,37.5340,55.7048,37.5260,55.7048])}));
+}else if(item.name==="Останкинская башня"){
+replacementPolygons.push(new Cesium.ClippingPolygon({positions:Cesium.Cartesian3.fromDegreesArray([37.6100,55.8190,37.6134,55.8190,37.6134,55.8208,37.6100,55.8208])}));
+}
 console.info(item.name+" loaded from Cesium ion:",item.assetId);
 return item.name;
 }));
@@ -47,10 +86,24 @@ if(!v.isDestroyed()){
 const loadedLandmarks=landmarkResults.filter(result=>result.status==="fulfilled"&&result.value).map(result=>result.value);
 const failedLandmarks=landmarkResults.filter(result=>result.status==="rejected");
 failedLandmarks.forEach(result=>console.error("Landmark tileset failed:",result.reason));
+if(buildings&&replacementPolygons.length){
+buildings.clippingPolygons=new Cesium.ClippingPolygonCollection({polygons:replacementPolygons});
+console.info("OSM duplicate buildings clipped in replacement zones:",replacementPolygons.length);
+}
 if(loadedLandmarks.length)setMessage("3D-модели загружены: "+loadedLandmarks.join(", ")+".");
 if(failedLandmarks.length)setMessage("Не удалось загрузить одну или несколько моделей. Проверь Asset ID и доступ Cesium ion.");
 }
-}catch(e){console.error("Building imagery draping failed:",e);setMessage("Здания загружены, но наложение спутниковых текстур не удалось. Проверь Cesium Ion.");}}).catch(e=>{console.error("Satellite imagery failed:",e);setMessage("Не удалось загрузить спутниковые снимки Cesium Ion — проверь доступ к imagery asset 2.");});Cesium.createWorldTerrainAsync({requestWaterMask:true,requestVertexNormals:true}).then(t=>{if(!v.isDestroyed())v.terrainProvider=t;}).catch(()=>setMessage("Не удалось загрузить terrain — проверь Cesium Ion token."));}else setMessage("Добавь Cesium Ion token в настройки frontend, чтобы включить спутниковые снимки, реальный рельеф и текстуры зданий.");const h=new Cesium.ScreenSpaceEventHandler(v.scene.canvas);h.setInputAction(evt=>{const p=v.camera.pickEllipsoid(evt.position,v.scene.globe.ellipsoid);if(!p)return;const c=Cesium.Cartographic.fromCartesian(p);setSelected({name:"Выбранная точка",lat:Cesium.Math.toDegrees(c.latitude),lon:Cesium.Math.toDegrees(c.longitude)});v.entities.removeAll();v.entities.add({position:p,point:{pixelSize:13,color:Cesium.Color.fromCssColorString("#c9ff55"),outlineColor:Cesium.Color.BLACK,outlineWidth:2},label:{text:"ТОЧКА ПОЯВЛЕНИЯ",font:"12px sans-serif",fillColor:Cesium.Color.WHITE,style:Cesium.LabelStyle.FILL_AND_OUTLINE,outlineWidth:3,verticalOrigin:Cesium.VerticalOrigin.BOTTOM,pixelOffset:new Cesium.Cartesian2(0,-18)}});},Cesium.ScreenSpaceEventType.LEFT_CLICK);return()=>{h.destroy();v.clock.onTick.removeEventListener(updateWindowLighting);v.destroy();if(!windowShader.isDestroyed())windowShader.destroy();viewer.current=null;};},[]);
+}).catch(e=>{
+console.error("Satellite imagery failed:",e);
+setMessage("Не удалось загрузить спутниковые снимки Cesium Ion — проверь доступ к imagery asset 2.");
+});
+Cesium.createWorldTerrainAsync({requestWaterMask:true,requestVertexNormals:true}).then(t=>{
+if(!v.isDestroyed())v.terrainProvider=t;
+}).catch(()=>setMessage("Не удалось загрузить terrain — проверь Cesium Ion token."));
+}else{
+setMessage("Добавь Cesium Ion token в настройки frontend, чтобы включить спутниковые снимки, реальный рельеф и текстуры зданий.");
+}
+const h=new Cesium.ScreenSpaceEventHandler(v.scene.canvas);h.setInputAction(evt=>{const p=v.camera.pickEllipsoid(evt.position,v.scene.globe.ellipsoid);if(!p)return;const c=Cesium.Cartographic.fromCartesian(p);setSelected({name:"Выбранная точка",lat:Cesium.Math.toDegrees(c.latitude),lon:Cesium.Math.toDegrees(c.longitude)});v.entities.removeAll();v.entities.add({position:p,point:{pixelSize:13,color:Cesium.Color.fromCssColorString("#c9ff55"),outlineColor:Cesium.Color.BLACK,outlineWidth:2},label:{text:"ТОЧКА ПОЯВЛЕНИЯ",font:"12px sans-serif",fillColor:Cesium.Color.WHITE,style:Cesium.LabelStyle.FILL_AND_OUTLINE,outlineWidth:3,verticalOrigin:Cesium.VerticalOrigin.BOTTOM,pixelOffset:new Cesium.Cartesian2(0,-18)}});},Cesium.ScreenSpaceEventType.LEFT_CLICK);return()=>{h.destroy();v.clock.onTick.removeEventListener(updateWindowLighting);v.destroy();if(!windowShader.isDestroyed())windowShader.destroy();viewer.current=null;};},[]);
 useEffect(()=>{const v=viewer.current;if(!v||v.isDestroyed())return;if(autoTime){v.clock.clockStep=Cesium.ClockStep.TICK_DEPENDENT;v.clock.multiplier=120;v.clock.shouldAnimate=true;}else{const d=new Date();d.setUTCHours(Math.floor(dayHour),Math.floor((dayHour%1)*60),0,0);v.clock.currentTime=Cesium.JulianDate.fromDate(d);v.clock.multiplier=0;v.clock.shouldAnimate=false;}},[autoTime,dayHour]);
 useEffect(()=>{if(!inGame||flightMode==="drone")return;const down=e=>{keys.current[e.code]=true;if(["KeyW","KeyA","KeyS","KeyD","Space","ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.code))e.preventDefault();},up=e=>{keys.current[e.code]=false;};window.addEventListener("keydown",down);window.addEventListener("keyup",up);let frame,last=performance.now();const loop=now=>{const v=viewer.current;if(v&&!v.isDestroyed()){const dt=Math.min((now-last)/1000,.05);last=now;const k=keys.current,speed=(k.ShiftLeft?24:9)*dt;if(k.KeyW||k.ArrowUp)v.camera.moveForward(speed);if(k.KeyS||k.ArrowDown)v.camera.moveBackward(speed);if(k.KeyA||k.ArrowLeft)v.camera.moveLeft(speed);if(k.KeyD||k.ArrowRight)v.camera.moveRight(speed);if(k.Space)v.camera.moveUp(speed);if(k.ControlLeft)v.camera.moveDown(speed);}frame=requestAnimationFrame(loop);};frame=requestAnimationFrame(loop);return()=>{cancelAnimationFrame(frame);window.removeEventListener("keydown",down);window.removeEventListener("keyup",up);};},[inGame,flightMode]);
 useEffect(()=>{if(!inGame||flightMode!=="drone")return;const v=viewer.current;if(!v||v.isDestroyed())return;const cleanup=startDroneFlight(v,v.camera.positionWC,()=>{setMessage("Дрон столкнулся с препятствием! Произошёл взрыв.");setInGame(false);},mode=>setDroneCameraMode(mode));droneFlight.current=cleanup;return()=>{droneFlight.current=null;cleanup();};},[inGame,flightMode]);
