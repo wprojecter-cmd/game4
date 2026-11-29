@@ -15,13 +15,13 @@ useEffect(()=>{if(!host.current)return;Cesium.Ion.defaultAccessToken=import.meta
 let lakhtaModel=null;
 Cesium.Model.fromGltfAsync({
 url:"/models/lakhta/Lakhta_Center.gltf",
-modelMatrix:Cesium.Transforms.eastNorthUpToFixedFrame(Cesium.Cartesian3.fromDegrees(30.176,59.987,0)),
+modelMatrix:Cesium.Transforms.headingPitchRollToFixedFrame(Cesium.Cartesian3.fromDegrees(30.176,59.987,12),new Cesium.HeadingPitchRoll(Cesium.Math.toRadians(180),0,0)),
 scale:1,
 minimumPixelSize:0
 }).then(model=>{
 if(v.isDestroyed()){model.destroy();return;}
 lakhtaModel=model;
-model.customShader=windowShader;
+// Keep the source glTF PBR materials and textures untouched.
 v.scene.primitives.add(model);
 console.info("Lakhta Center original glTF loaded.");
 setMessage("Оригинальная 3D-модель Лахта Центра загружена.");
@@ -34,13 +34,10 @@ if(v.isDestroyed())return;
 v.imageryLayers.removeAll();
 v.imageryLayers.addImageryProvider(imagery);
 let buildings=null;
-const replacementPolygons=[];
+const replacementPolygons=[new Cesium.ClippingPolygon({positions:Cesium.Cartesian3.fromDegreesArray([30.1745,59.9855,30.1775,59.9855,30.1775,59.9885,30.1745,59.9885])})];
 try{
-const buildingImagery=await Cesium.IonImageryProvider.fromAssetId(2);
-if(v.isDestroyed())return;
 buildings=await Cesium.createOsmBuildingsAsync({enableShowOutline:false,showOutline:false});
 if(v.isDestroyed())return;
-buildings.imageryLayers.addImageryProvider(buildingImagery);
 buildings.customShader=windowShader;
 v.scene.primitives.add(buildings);
 const cityAssetId=Number(import.meta.env.VITE_MOSCOW_CITY_ION_ASSET_ID);
@@ -61,8 +58,8 @@ setMessage("Не удалось загрузить модель Москва-С�
 setMessage("Спутниковые текстуры и освещение окон подключены. Для замены всего Москва-Сити добавь VITE_MOSCOW_CITY_ION_ASSET_ID после загрузки геопривязанной модели в Cesium ion.");
 }
 }catch(e){
-console.error("Building imagery draping failed:",e);
-setMessage("Здания загружены, но наложение спутниковых текстур не удалось. Проверь Cesium Ion.");
+console.error("OSM buildings failed to load:",e);
+setMessage("Не удалось загрузить стандартные 3D-здания. Проверь Cesium Ion.");
 }
 const landmarkAssets=[
 {name:"МГУ",assetId:Number(import.meta.env.VITE_CESIUM_MSU_ASSET_ID)},
