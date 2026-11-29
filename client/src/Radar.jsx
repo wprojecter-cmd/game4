@@ -43,11 +43,11 @@ export default function Radar({ onBack }) {
     {result && <section style={panel}>
       <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}><strong>UPSTREAM RESPONSE</strong><span style={{ color: result.response.httpStatus >= 200 && result.response.httpStatus < 300 ? "#c9ff55" : "#ffbf69", font: "12px 'DM Mono',monospace" }}>HTTP {result.response.httpStatus} {result.response.httpStatusText} · {result.elapsedMs} ms</span></div>
       <p style={{ color: "#9ba79c", fontSize: 11 }}>Получено {result.response.byteLength} байт · {result.response.contentType || "content-type отсутствует"}</p>
-      <h3 style={{ fontSize: 12, color: "#c9ff55" }}>Response headers</h3><pre style={mono}>{JSON.stringify(result.response.headers, null, 2)}</pre>
+      <h3 style={{ fontSize: 12, color: "#c9ff55" }}>Local gRPC-Web / Protobuf validation</h3><pre style={mono}>{JSON.stringify(result.payloadValidation, null, 2)}</pre>\n      <h3 style={{ fontSize: 12, color: "#c9ff55" }}>Response headers</h3><pre style={mono}>{JSON.stringify(result.response.headers, null, 2)}</pre>
       <h3 style={{ fontSize: 12, color: "#c9ff55" }}>Response HEX</h3><pre style={{ ...mono, background: "#080c0a", padding: 12, borderRadius: 6, maxHeight: 260, overflow: "auto" }}>{result.response.hex || "(пустой ответ)"}</pre>
       <h3 style={{ fontSize: 12, color: "#c9ff55" }}>UTF-8 preview</h3><pre style={{ ...mono, background: "#080c0a", padding: 12, borderRadius: 6, maxHeight: 180, overflow: "auto" }}>{result.response.utf8Preview || "(нет текстового содержимого)"}</pre>
       <button onClick={() => navigator.clipboard?.writeText(result.response.hex || "")} style={{ background: "#202a22", color: "#dce8d8", border: "1px solid #475747", borderRadius: 6, padding: "9px 12px", cursor: "pointer" }}>Копировать HEX ответа</button>
-      <p style={{ color: "#9ba79c", fontSize: 11, marginTop: 12 }}>{result.note}</p>
+      <p style={{ color: "#9ba79c", fontSize: 11, marginTop: 12 }}>{result.note}</p>\n      {!result.upstreamOk && <p style={{ color: "#ffbf69", fontSize: 11 }}>Локальный payload прошёл проверку, но FR24 вернул HTTP-ошибку. Это не означает, что схема или авторизация приняты.</p>}
     </section>}
   </main>;
 }
