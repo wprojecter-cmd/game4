@@ -7,10 +7,13 @@ const REQUEST_HEX = "00000000410a140dec515f421533335f421d48e116422500001742121d0
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const TIMEOUT_MS = 12_000;
 
-// Deliberately fixed demo credentials. Do not configure real account/session tokens here.
-// Optional Render environment configuration. Values are never returned to the client or logs.
-// Keep the bearer value fictional unless you are explicitly testing with an authorized test credential.
-const DEMO_BEARER = process.env.FR24_LIVEFEED_BEARER?.trim() || "fictional_token";
+// Read the three values from Render. The Bearer is sanitized immediately:
+// only the exact fictional placeholder is allowed through; every other value is
+// overwritten before it can be used in an outbound request.
+const configuredBearer = process.env.FR24_LIVEFEED_BEARER;
+const DEMO_BEARER = configuredBearer === "fictional_token"
+  ? configuredBearer
+  : "fictional_token";
 const DEMO_DEVICE_ID = process.env.FR24_DEVICE_ID?.trim() || "web-00000000-0000-4000-8000-000000000000";
 const DEMO_PLATFORM = process.env.FR24_PLATFORM?.trim() || "web-radar-lab";
 
@@ -117,17 +120,7 @@ function validateGrpcWebProtobuf(hex) {
 }
 
 router.post("/livefeed-probe", requireAuth, async (_req, res) => {
-  // Safety gate: this lab only sends requests with the exact fictional placeholder.
-  // Any non-demo bearer value configured in Render is rejected before network I/O.
-  if (DEMO_BEARER !== "fictional_token") {
-    return res.status(403).json({
-      ok: false,
-      stage: "credential-safety-check",
-      message: "Запрос заблокирован: разрешён только Bearer fictional_token. Значение из FR24_LIVEFEED_BEARER не отправлено.",
-      bearerRejected: true
-    });
-  }
-
+  // DEMO_BEARER has already been normalized to the fictional placeholder above.
   const startedAt = Date.now();
   let requestBytes;
   let validation;
