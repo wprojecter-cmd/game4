@@ -188,6 +188,8 @@ export async function addMoscowMetroPilot(viewer, onEnter, onStatus) {
   let stopIndex = 0;
   let currentPosition = null;
   let currentHeading = 0;
+  let currentFrame = null;
+  let lastCameraFrame = null;
   let entered = false;
   let frame = 0;
   let alive = true;
@@ -213,14 +215,17 @@ export async function addMoscowMetroPilot(viewer, onEnter, onStatus) {
     );
     const transform = Cesium.Matrix4.multiply(targetFrame, inverseSourceFrame, new Cesium.Matrix4());
     tileset.modelMatrix = transform;
-    if (entered) {
-      const cameraPosition = Cesium.Cartesian3.add(currentPosition,
-        Cesium.Cartesian3.multiplyByScalar(Cesium.Cartesian3.UNIT_Z, 1.7, new Cesium.Cartesian3()),
-        new Cesium.Cartesian3());
-      viewer.camera.setView({
-        destination: cameraPosition,
-        orientation: { heading: currentHeading, pitch: 0, roll: 0 }
-      });
+    currentFrame = targetFrame;
+    if (entered && lastCameraFrame) {
+      const inversePrevious = Cesium.Matrix4.inverse(lastCameraFrame, new Cesium.Matrix4());
+      const localPosition = Cesium.Matrix4.multiplyByPoint(inversePrevious, viewer.camera.positionWC, new Cesium.Cartesian3());
+      const localDirection = Cesium.Matrix4.multiplyByPointAsVector(inversePrevious, viewer.camera.directionWC, new Cesium.Cartesian3());
+      const localUp = Cesium.Matrix4.multiplyByPointAsVector(inversePrevious, viewer.camera.upWC, new Cesium.Cartesian3());
+      const carriedPosition = Cesium.Matrix4.multiplyByPoint(targetFrame, localPosition, new Cesium.Cartesian3());
+      const carriedDirection = Cesium.Cartesian3.normalize(Cesium.Matrix4.multiplyByPointAsVector(targetFrame, localDirection, new Cesium.Cartesian3()), new Cesium.Cartesian3());
+      const carriedUp = Cesium.Cartesian3.normalize(Cesium.Matrix4.multiplyByPointAsVector(targetFrame, localUp, new Cesium.Cartesian3()), new Cesium.Cartesian3());
+      viewer.camera.setView({ destination: carriedPosition, orientation: { direction: carriedDirection, up: carriedUp } });
+      lastCameraFrame = Cesium.Matrix4.clone(targetFrame, lastCameraFrame);
     }
     frame = requestAnimationFrame(tick);
   };
@@ -233,13 +238,12 @@ export async function addMoscowMetroPilot(viewer, onEnter, onStatus) {
     const object = picked.primitive || picked.tileset || picked.content?.tileset;
     if (object === tileset || picked.tileset === tileset || picked.content?.tileset === tileset) {
       entered = true;
-      onEnter?.({ enter: true, exit: () => { entered = false; } });
-      if (currentPosition) viewer.camera.setView({
-        destination: Cesium.Cartesian3.add(currentPosition,
-          Cesium.Cartesian3.multiplyByScalar(Cesium.Cartesian3.UNIT_Z, 1.7, new Cesium.Cartesian3()),
-          new Cesium.Cartesian3()),
-        orientation: { heading: currentHeading, pitch: 0, roll: 0 }
-      });
+      onEnter?.({ enter: true, exit: () => { entered = false; lastCameraFrame = null; } });
+      if (currentFrame) {
+        const interiorOffset = Cesium.Matrix4.multiplyByPoint(currentFrame, new Cesium.Cartesian3(0, 0, 1.7), new Cesium.Cartesian3());
+        viewer.camera.setView({ destination: interiorOffset, orientation: { heading: currentHeading, pitch: 0, roll: 0 } });
+        lastCameraFrame = Cesium.Matrix4.clone(currentFrame, new Cesium.Matrix4());
+      }
     }
   }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
 
