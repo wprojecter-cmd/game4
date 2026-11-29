@@ -6,6 +6,7 @@ import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import authRoutes from "./routes/auth.js";
 import robloxRoutes from "./routes/roblox.js";
+import radarRoutes from "./routes/radar.js";
 
 const app = express();
 app.set("trust proxy", 1);
@@ -16,6 +17,7 @@ app.use("/api", rateLimit({ windowMs:15*60*1000, limit:300, standardHeaders:true
 app.get("/health", (_req,res)=>res.json({ok:true,service:"my-subscribers-api",database:mongoose.connection.readyState===1?"connected":"disconnected"}));
 app.use("/api/auth", authRoutes);
 app.use("/api/roblox", robloxRoutes);
+app.use("/api/radar", radarRoutes);
 app.use((err,_req,res,_next)=>{ console.error(err); res.status(500).json({message:"Внутренняя ошибка сервера."}); });
 
 const port = process.env.PORT || 10000;
