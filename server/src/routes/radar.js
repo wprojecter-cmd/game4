@@ -2,13 +2,14 @@ import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
 
 const router = Router();
-const LIVEFEED_URL = process.env.FR24_LIVEFEED_URL || "https://data-feed.flightradar24.com/fr24.feed.api.v1.Feed/LiveFeed";
+const LIVEFEED_URL = "https://data-feed.flightradar24.com/fr24.feed.api.v1.Feed/LiveFeed";
 const REQUEST_HEX = "00000000410a140dec515f421533335f421d48e116422500001742121d0a0b000102030405060708090a120c000102030405060708090a0b1803300138ac0240c07048005200";
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 
 router.post("/livefeed-probe", requireAuth, async (_req, res) => {
   const bearer = process.env.FR24_LIVEFEED_BEARER || "fictional_token";
-  const deviceId = process.env.FR24_DEVICE_ID || "web-radar-lab";
+  if (bearer !== "fictional_token") return res.status(400).json({ message: "Для этой лаборатории разрешён только фиктивный FR24_LIVEFEED_BEARER=fictional_token." });
+  const deviceId = process.env.FR24_DEVICE_ID || "web-00000000-0000-4000-8000-000000000000";
   const platform = process.env.FR24_PLATFORM || "web-radar-lab";
   const requestBytes = Buffer.from(REQUEST_HEX, "hex");
   const startedAt = Date.now();
