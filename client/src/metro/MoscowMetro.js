@@ -254,6 +254,8 @@ async function loadTrainModel(viewer, train, isAlive) {
         scaleByDistance: new Cesium.NearFarScalar(100, 1, 9000, 0.65)
       }
     });
+    // Let clicks on the visible label enter the same train as clicks on its 3D tileset.
+    train.labelEntity.__moscowMetroTrain = train;
     updateTrainPosition(train);
   } catch (error) {
     console.error("Metro train model failed to load:", error);
@@ -369,11 +371,21 @@ export async function addMoscowMetroPilot(viewer, onEnter, onStatus) {
 
   const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
   handler.setInputAction(evt => {
-    const picked = viewer.scene.pick(evt.position);
-    if (!picked) return;
-    const primitive = picked.primitive || picked.tileset || picked.content?.tileset;
-    const train = primitive?.__moscowMetroTrain;
-    if (!train || !train.frame) return;
+    // drillPick is important here: the label may be drawn over the train and
+    // become the first picked object. Check all objects under the cursor.
+    const pickedObjects = viewer.scene.drillPick(evt.position, 12) || [];
+    const train = pickedObjects.map(picked => {
+      const candidates = [
+        picked?.id,
+        picked?.primitive,
+        picked?.tileset,
+        picked?.content?.tileset,
+        picked?.content?.primitive,
+        picked?.primitive?.tileset
+      ];
+      return candidates.map(candidate => candidate?.__moscowMetroTrain).find(Boolean);
+    }).find(Boolean);
+    if (!train || !train.frame || !train.tileset) return;
 
     if (activeTrain && activeTrain !== train) {
       activeTrain.entered = false;
