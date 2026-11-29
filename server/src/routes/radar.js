@@ -7,15 +7,6 @@ const REQUEST_HEX = "00000000410a140dec515f421533335f421d48e116422500001742121d0
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const TIMEOUT_MS = 12_000;
 
-// Read the three values from Render. The Bearer is sanitized immediately:
-// only the exact fictional placeholder is allowed through; every other value is
-// overwritten before it can be used in an outbound request.
-const configuredBearer = process.env.FR24_LIVEFEED_BEARER;
-const DEMO_BEARER = configuredBearer === "fictional_token"
-  ? configuredBearer
-  : "fictional_token";
-const DEMO_DEVICE_ID = process.env.FR24_DEVICE_ID?.trim() || "web-00000000-0000-4000-8000-000000000000";
-const DEMO_PLATFORM = process.env.FR24_PLATFORM?.trim() || "web-radar-lab";
 
 function readVarint(buffer, state) {
   let value = 0n;
