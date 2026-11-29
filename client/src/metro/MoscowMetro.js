@@ -190,7 +190,8 @@ function createTrain(route, path, stops, index) {
     loading: false,
     entered: false,
     lastCameraFrame: null,
-    inverseSourceFrame: null
+    inverseSourceFrame: null,
+    labelEntity: null
   };
 }
 
@@ -228,6 +229,31 @@ async function loadTrainModel(viewer, train, isAlive) {
     train.inverseSourceFrame = Cesium.Matrix4.inverse(sourceFrame, new Cesium.Matrix4());
     train.tileset = tileset;
     viewer.scene.primitives.add(tileset);
+    train.labelEntity = viewer.entities.add({
+      position: new Cesium.CallbackProperty(() => {
+        if (!train.frame) return train.position;
+        return Cesium.Matrix4.multiplyByPoint(
+          train.frame, new Cesium.Cartesian3(0, 0, 5), new Cesium.Cartesian3()
+        );
+      }, false),
+      label: {
+        text: `МЕТРО · ВЕТКА ${train.route.number} · ПОЕЗД ${train.index + 1}`,
+        font: "bold 13px sans-serif",
+        style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+        fillColor: Cesium.Color.WHITE,
+        outlineColor: Cesium.Color.BLACK,
+        outlineWidth: 3,
+        showBackground: true,
+        backgroundColor: Cesium.Color.fromBytes(20, 30, 42, 210),
+        backgroundPadding: new Cesium.Cartesian2(7, 5),
+        pixelOffset: new Cesium.Cartesian2(0, -12),
+        verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+        horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
+        disableDepthTestDistance: 1200,
+        distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 12000),
+        scaleByDistance: new Cesium.NearFarScalar(100, 1, 9000, 0.65)
+      }
+    });
     updateTrainPosition(train);
   } catch (error) {
     console.error("Metro train model failed to load:", error);
@@ -239,6 +265,8 @@ async function loadTrainModel(viewer, train, isAlive) {
 function unloadTrain(viewer, train) {
   if (!train.tileset || train.entered || viewer.isDestroyed()) return;
   viewer.scene.primitives.remove(train.tileset);
+  if (train.labelEntity) viewer.entities.remove(train.labelEntity);
+  train.labelEntity = null;
   train.tileset = null;
   train.inverseSourceFrame = null;
 }
@@ -379,6 +407,8 @@ export async function addMoscowMetroPilot(viewer, onEnter, onStatus) {
     if (!viewer.isDestroyed()) {
       for (const train of trains) {
         if (train.tileset) viewer.scene.primitives.remove(train.tileset);
+        if (train.labelEntity) viewer.entities.remove(train.labelEntity);
+        train.labelEntity = null;
         train.tileset = null;
       }
     }
