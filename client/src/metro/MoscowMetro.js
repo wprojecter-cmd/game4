@@ -189,6 +189,44 @@ export async function addMoscowMetroPilot(viewer, onEnter, onStatus) {
   let currentPosition = null;
   let currentHeading = 0;
   let currentFrame = null;
+
+  // A floating, depth-test-independent marker makes the moving train easy to find
+  // even while the 3D Tiles model is below the terrain surface.
+  const markerPosition = new Cesium.CallbackProperty(() => {
+    if (!currentPosition) return Cesium.Cartesian3.fromDegrees(37.620, 55.750, 260);
+    const up = Cesium.Cartesian3.normalize(currentPosition, new Cesium.Cartesian3());
+    return Cesium.Cartesian3.add(
+      currentPosition,
+      Cesium.Cartesian3.multiplyByScalar(up, 90, new Cesium.Cartesian3()),
+      new Cesium.Cartesian3()
+    );
+  }, false);
+  const trainMarker = viewer.entities.add({
+    name: "Поезд Московского метро",
+    position: markerPosition,
+    point: {
+      pixelSize: 13,
+      color: Cesium.Color.fromCssColorString("#ff3030"),
+      outlineColor: Cesium.Color.WHITE,
+      outlineWidth: 3,
+      disableDepthTestDistance: Number.POSITIVE_INFINITY
+    },
+    label: {
+      text: "ПОЕЗД МЕТРО\nНАЖМИ, ЧТОБЫ ВОЙТИ",
+      font: "bold 15px sans-serif",
+      fillColor: Cesium.Color.WHITE,
+      outlineColor: Cesium.Color.BLACK,
+      outlineWidth: 4,
+      style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+      showBackground: true,
+      backgroundColor: Cesium.Color.fromCssColorString("#b51f2a").withAlpha(0.94),
+      backgroundPadding: new Cesium.Cartesian2(12, 8),
+      pixelOffset: new Cesium.Cartesian2(0, -25),
+      verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+      disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      scaleByDistance: new Cesium.NearFarScalar(500, 1.15, 120000, 0.75)
+    }
+  });
   let lastCameraFrame = null;
   let entered = false;
   let frame = 0;
@@ -236,7 +274,7 @@ export async function addMoscowMetroPilot(viewer, onEnter, onStatus) {
     const picked = viewer.scene.pick(evt.position);
     if (!picked) return;
     const object = picked.primitive || picked.tileset || picked.content?.tileset;
-    if (object === tileset || picked.tileset === tileset || picked.content?.tileset === tileset) {
+    if (picked.id === trainMarker || object === tileset || picked.tileset === tileset || picked.content?.tileset === tileset) {
       entered = true;
       onEnter?.({ enter: true, exit: () => { entered = false; lastCameraFrame = null; } });
       if (currentFrame) {
@@ -252,6 +290,9 @@ export async function addMoscowMetroPilot(viewer, onEnter, onStatus) {
     alive = false;
     cancelAnimationFrame(frame);
     handler.destroy();
-    if (!viewer.isDestroyed()) viewer.scene.primitives.remove(tileset);
+    if (!viewer.isDestroyed()) {
+      viewer.scene.primitives.remove(tileset);
+      viewer.entities.remove(trainMarker);
+    }
   };
 }
