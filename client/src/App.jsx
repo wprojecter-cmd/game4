@@ -38,6 +38,7 @@ v.imageryLayers.removeAll();
 v.imageryLayers.addImageryProvider(imagery);
 let buildings=null;
 const replacementPolygons=[];
+replacementPolygons.push(new Cesium.ClippingPolygon({positions:Cesium.Cartesian3.fromDegreesArray([30.1728,59.9848,30.1792,59.9848,30.1792,59.9892,30.1728,59.9892])}));
 try{
 const buildingImagery=await Cesium.IonImageryProvider.fromAssetId(2);
 if(v.isDestroyed())return;
