@@ -18,7 +18,20 @@ export default function Radar({ onBack }) {
         body: "{}"
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.message || "Ошибка запроса");
+      if (!response.ok) {
+        if (data.payloadValidation) {
+          setResult({
+            ok: false,
+            upstreamOk: false,
+            payloadValidation: data.payloadValidation,
+            response: { httpStatus: response.status, httpStatusText: response.statusText, headers: {}, contentType: "", byteLength: 0, hex: "", utf8Preview: "" },
+            elapsedMs: data.elapsedMs || 0,
+            note: data.message || "Запрос к upstream не завершился; локальная проверка payload выполнена."
+          });
+          return;
+        }
+        throw new Error(data.message || "Ошибка запроса");
+      }
       setResult(data);
     } catch (e) { setError(e.message || "Не удалось отправить запрос"); }
     finally { setBusy(false); }
