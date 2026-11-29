@@ -15,7 +15,10 @@ useEffect(()=>{if(!host.current)return;Cesium.Ion.defaultAccessToken=import.meta
 let lakhtaModel=null;
 Cesium.Model.fromGltfAsync({
 url:"/models/lakhta/Lakhta_Center.gltf",
-modelMatrix:Cesium.Transforms.eastNorthUpToFixedFrame(Cesium.Cartesian3.fromDegrees(30.176,59.987,0)),
+modelMatrix:Cesium.Transforms.headingPitchRollToFixedFrame(
+  Cesium.Cartesian3.fromDegrees(30.176,59.987,0),
+  new Cesium.HeadingPitchRoll(Cesium.Math.toRadians(90),0,0)
+),
 scale:1,
 minimumPixelSize:0
 }).then(model=>{
