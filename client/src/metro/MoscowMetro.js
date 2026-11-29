@@ -2,11 +2,22 @@ import * as Cesium from "cesium";
 
 const ASSET_ID = 6224060;
 const DATA_ROOT = "https://raw.githubusercontent.com/mangtronix/moscow_metro_p5/main/";
-const LINE_COLOR = "red";
-const TRAIN_ALTITUDE = -18;
-const SPEED = 11.5;
-const DWELL_SECONDS = 12;
-const KEY = (p) => `${Number(p[0]).toFixed(5)},${Number(p[1]).toFixed(5)}`;
+const SPEED = 10.5;
+const DWELL_SECONDS = 9;
+const TRAINS_PER_BRANCH = 3;
+const LOAD_RADIUS = 8500;
+const UNLOAD_RADIUS = 10500;
+const MAX_LOADED_TRAINS = 7;
+const GROUND_OFFSET = 0.8;
+const KEY = p => `${Number(p[0]).toFixed(5)},${Number(p[1]).toFixed(5)}`;
+const STATION_TRACK_COLORS = {
+  "#ffcd1c": "yellow", "#4fb04f": "darkgreen", "#f07e23": "orange",
+  "#1ebcef": "lightblue", "#adacac": "gray", "#78c7c9": "#82c0c0",
+  "#943e90": "#943e90", "#0072ba": "blue", "#a35539": "brown",
+  "#e42313": "red", "#bac8e8": "#bac8e8", "#bed12c": "#b4d445",
+  "#007763": "#03795f", "#f088b6": "lightgreen"
+};
+const IGNORED_TRACK_COLORS = new Set(["#888888"]);
 
 async function loadMetroData() {
   const [tracksResponse, stationsResponse] = await Promise.all([
@@ -14,98 +25,106 @@ async function loadMetroData() {
     fetch(DATA_ROOT + "moscow_metro_stations.json")
   ]);
   if (!tracksResponse.ok || !stationsResponse.ok) {
-    throw new Error("Не удалось загрузить геометрию путей Московского метро.");
+    throw new Error("Не удалось загрузить геометрию веток Московского метро.");
   }
-  const [tracks, stations] = await Promise.all([
-    tracksResponse.json(), stationsResponse.json()
-  ]);
+  const [tracks, stations] = await Promise.all([tracksResponse.json(), stationsResponse.json()]);
   return { tracks, stations };
 }
 
-function buildTrackGraph(tracks) {
-  const graph = new Map();
-  const edges = [];
+function segmentLength(coords) {
+  let total = 0;
+  for (let i = 1; i < coords.length; i++) {
+    total += Cesium.Cartesian3.distance(
+      Cesium.Cartesian3.fromDegrees(coords[i - 1][1], coords[i - 1][0]),
+      Cesium.Cartesian3.fromDegrees(coords[i][1], coords[i][0])
+    );
+  }
+  return total;
+}
+
+// Split every colored line graph into continuous track branches. Each source
+// segment is consumed once, so branches do not get silently replaced by one
+// arbitrarily selected end-to-end route.
+function buildBranchRoutes(tracks) {
+  const graphs = new Map();
   for (const segment of tracks) {
-    if (String(segment.color).toLowerCase() !== LINE_COLOR || !Array.isArray(segment.coords) || segment.coords.length < 2) continue;
-    const coords = segment.coords;
-    const a = KEY(coords[0]);
-    const b = KEY(coords[coords.length - 1]);
+    const color = String(segment.color || "").toLowerCase();
+    if (IGNORED_TRACK_COLORS.has(color) || !Array.isArray(segment.coords) || segment.coords.length < 2) continue;
+    const a = KEY(segment.coords[0]);
+    const b = KEY(segment.coords[segment.coords.length - 1]);
     if (a === b) continue;
-    const distance = coords.slice(1).reduce((sum, p, i) => {
-      const prev = coords[i];
-      return sum + Cesium.Cartesian3.distance(
-        Cesium.Cartesian3.fromDegrees(prev[1], prev[0]),
-        Cesium.Cartesian3.fromDegrees(p[1], p[0])
-      );
-    }, 0);
-    const edge = { a, b, coords, distance };
-    edges.push(edge);
+    let graph = graphs.get(color);
+    if (!graph) graphs.set(color, graph = new Map());
+    const edge = { a, b, coords: segment.coords, used: false };
     if (!graph.has(a)) graph.set(a, []);
     if (!graph.has(b)) graph.set(b, []);
-    graph.get(a).push({ node: b, edge, forward: true, weight: distance });
-    graph.get(b).push({ node: a, edge, forward: false, weight: distance });
+    graph.get(a).push({ node: b, edge });
+    graph.get(b).push({ node: a, edge });
   }
-  return { graph, edges };
-}
 
-function nearestGraphNode(graph, station) {
-  const p = Cesium.Cartesian3.fromDegrees(station.lon, station.lat);
-  let best = null;
-  let bestDistance = Infinity;
-  for (const key of graph.keys()) {
-    const [lat, lon] = key.split(",").map(Number);
-    const d = Cesium.Cartesian3.distance(p, Cesium.Cartesian3.fromDegrees(lon, lat));
-    if (d < bestDistance) { bestDistance = d; best = key; }
-  }
-  return bestDistance < 450 ? { key: best, distance: bestDistance } : null;
-}
-
-function shortestTrack(graph, start, finish) {
-  const distances = new Map([[start, 0]]);
-  const previous = new Map();
-  const pending = new Set(graph.keys());
-  while (pending.size) {
-    let current = null;
-    let best = Infinity;
-    for (const key of pending) {
-      const d = distances.get(key) ?? Infinity;
-      if (d < best) { best = d; current = key; }
-    }
-    if (current === null || !Number.isFinite(best)) break;
-    if (current === finish) break;
-    pending.delete(current);
-    for (const next of graph.get(current) || []) {
-      if (!pending.has(next.node)) continue;
-      const candidate = best + next.weight;
-      if (candidate < (distances.get(next.node) ?? Infinity)) {
-        distances.set(next.node, candidate);
-        previous.set(next.node, { from: current, ...next });
+  const routes = [];
+  for (const [color, graph] of graphs) {
+    const walk = (start, first) => {
+      const points = [];
+      let node = start;
+      let step = first;
+      let guard = 0;
+      while (step && !step.edge.used && guard++ < graph.size + 4) {
+        step.edge.used = true;
+        const coords = step.edge.a === node ? step.edge.coords : [...step.edge.coords].reverse();
+        for (const point of coords) {
+          if (!points.length || KEY(points[points.length - 1]) !== KEY(point)) points.push([point[0], point[1]]);
+        }
+        node = step.node;
+        const adjacent = graph.get(node) || [];
+        if (adjacent.length !== 2) break;
+        step = adjacent.find(candidate => !candidate.edge.used);
       }
+      const length = segmentLength(points);
+      if (points.length > 1 && length >= 1500) routes.push({ color, points, length });
+    };
+
+    // Start at endpoints and junctions, then consume any remaining closed loops.
+    for (const [node, edges] of graph) {
+      if (edges.length === 2) continue;
+      for (const edge of edges) if (!edge.edge.used) walk(node, edge);
+    }
+    for (const [node, edges] of graph) {
+      for (const edge of edges) if (!edge.edge.used) walk(node, edge);
     }
   }
-  if (!distances.has(finish)) return null;
-  const steps = [];
-  let cursor = finish;
-  while (cursor !== start) {
-    const step = previous.get(cursor);
-    if (!step) return null;
-    steps.push(step);
-    cursor = step.from;
-  }
-  steps.reverse();
-  const points = [];
-  for (const step of steps) {
-    const part = step.forward ? step.edge.coords : [...step.edge.coords].reverse();
-    for (const p of part) {
-      const last = points[points.length - 1];
-      if (!last || KEY(last) !== KEY(p)) points.push([p[0], p[1]]);
-    }
-  }
-  return points;
+  return routes.sort((a, b) => b.length - a.length);
 }
 
-function makeDistancePath(points) {
-  const positions = points.map(([lat, lon]) => Cesium.Cartesian3.fromDegrees(lon, lat, TRAIN_ALTITUDE));
+async function sampleGroundHeights(viewer, points) {
+  const waitUntil = Date.now() + 18000;
+  while (!viewer.isDestroyed() &&
+    viewer.terrainProvider instanceof Cesium.EllipsoidTerrainProvider &&
+    Date.now() < waitUntil) {
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  if (viewer.isDestroyed()) return points.map(() => 155 + GROUND_OFFSET);
+  const provider = viewer.terrainProvider;
+  const heights = [];
+  for (let start = 0; start < points.length; start += 100) {
+    const batch = points.slice(start, start + 100).map(([lat, lon]) =>
+      Cesium.Cartographic.fromDegrees(lon, lat)
+    );
+    try {
+      const sampled = await Cesium.sampleTerrainMostDetailed(provider, batch);
+      for (const p of sampled) heights.push((Number.isFinite(p.height) ? p.height : 155) + GROUND_OFFSET);
+    } catch (error) {
+      console.warn("Metro ground-height sampling failed; using approximate Moscow elevation.", error);
+      for (let i = 0; i < batch.length; i++) heights.push(155 + GROUND_OFFSET);
+    }
+  }
+  return heights;
+}
+
+function makeDistancePath(points, heights) {
+  const positions = points.map(([lat, lon], i) =>
+    Cesium.Cartesian3.fromDegrees(lon, lat, heights[i] ?? 155 + GROUND_OFFSET)
+  );
   const cumulative = [0];
   for (let i = 1; i < positions.length; i++) {
     cumulative.push(cumulative[i - 1] + Cesium.Cartesian3.distance(positions[i - 1], positions[i]));
@@ -114,25 +133,23 @@ function makeDistancePath(points) {
 }
 
 function samplePath(path, distance) {
-  const d = ((distance % path.length) + path.length) % path.length;
+  const d = Cesium.Math.clamp(distance, 0, path.length);
   let lo = 0, hi = path.cumulative.length - 1;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (path.cumulative[mid] < d) lo = mid + 1; else hi = mid;
+    if (path.cumulative[mid] < d) lo = mid + 1;
+    else hi = mid;
   }
   const i = Math.max(1, lo);
   const a = path.positions[i - 1], b = path.positions[i];
   const span = path.cumulative[i] - path.cumulative[i - 1];
   const t = span > 0 ? (d - path.cumulative[i - 1]) / span : 0;
-  return {
-    position: Cesium.Cartesian3.lerp(a, b, t, new Cesium.Cartesian3()),
-    next: b
-  };
+  return Cesium.Cartesian3.lerp(a, b, t, new Cesium.Cartesian3());
 }
 
-function headingAt(path, distance) {
-  const a = samplePath(path, distance).position;
-  const b = samplePath(path, distance + 8).position;
+function headingAt(path, distance, direction) {
+  const a = samplePath(path, distance);
+  const b = samplePath(path, Cesium.Math.clamp(distance + direction * 8, 0, path.length));
   const ca = Cesium.Cartographic.fromCartesian(a);
   const cb = Cesium.Cartographic.fromCartesian(b);
   const dLon = Cesium.Math.negativePiToPi(cb.longitude - ca.longitude);
@@ -141,129 +158,182 @@ function headingAt(path, distance) {
     Math.sin(ca.latitude) * Math.cos(cb.latitude) * Math.cos(dLon));
 }
 
-export async function addMoscowMetroPilot(viewer, onEnter, onStatus) {
-  const { tracks, stations } = await loadMetroData();
-  if (viewer.isDestroyed()) return () => {};
-  const { graph } = buildTrackGraph(tracks);
-  const lineStations = stations.filter(s => String(s.line).split(",").map(x => x.trim()).includes("1"));
-  const mapped = lineStations.map(station => ({ station, match: nearestGraphNode(graph, station) }))
-    .filter(x => x.match);
-  if (mapped.length < 2) throw new Error("Не удалось сопоставить станции с геометрией красной линии.");
-  let pair = null;
-  let points = null;
-  let farthest = 0;
-  for (let i = 0; i < mapped.length; i++) for (let j = i + 1; j < mapped.length; j++) {
-    const candidate = shortestTrack(graph, mapped[i].match.key, mapped[j].match.key);
-    if (!candidate || candidate.length < 3) continue;
-    const length = makeDistancePath(candidate).length;
-    if (length > farthest) { farthest = length; pair = [mapped[i], mapped[j]]; points = candidate; }
-  }
-  if (!pair || !points) throw new Error("Не найден непрерывный участок красной линии между станциями.");
-  const path = makeDistancePath(points);
-  if (path.length < 1000) throw new Error("Маршрут метро получился слишком коротким.");
-  const stopDistances = mapped.map(({ station }) => {
-    const p = Cesium.Cartesian3.fromDegrees(station.lon, station.lat, TRAIN_ALTITUDE);
+function stationStops(path, stations, routeColor) {
+  const relevant = stations.filter(station =>
+    (station.lineColors || []).some(c => STATION_TRACK_COLORS[String(c).toLowerCase()] === routeColor)
+  );
+  const stops = [];
+  for (const station of relevant) {
     let best = { distance: Infinity, along: 0 };
+    const p = Cesium.Cartesian3.fromDegrees(station.lon, station.lat, 155);
     for (let i = 0; i < path.positions.length; i++) {
       const d = Cesium.Cartesian3.distance(p, path.positions[i]);
       if (d < best.distance) best = { distance: d, along: path.cumulative[i] };
     }
-    return { name: station.name, along: best.along, distance: best.distance };
-  }).filter(s => s.distance < 450).sort((a, b) => a.along - b.along);
+    if (best.distance < 500) stops.push({ name: station.name, along: best.along });
+  }
+  return stops.sort((a, b) => a.along - b.along);
+}
 
-  onStatus?.("Загружается тестовый поезд Сокольнической линии…");
-  const tileset = await Cesium.Cesium3DTileset.fromIonAssetId(ASSET_ID);
-  if (viewer.isDestroyed()) { tileset.destroy(); return () => {}; }
-  tileset.maximumScreenSpaceError = 2;
-  tileset.maximumMemoryUsage = 128;
-  tileset.__moscowMetroTrain = true;
-  viewer.scene.primitives.add(tileset);
-  const sourceCenter = Cesium.Cartesian3.clone(tileset.boundingSphere.center);
-  const sourceFrame = Cesium.Transforms.eastNorthUpToFixedFrame(sourceCenter);
-  const inverseSourceFrame = Cesium.Matrix4.inverse(sourceFrame, new Cesium.Matrix4());
+function createTrain(route, path, stops, index) {
+  const fraction = (index + 1) / (TRAINS_PER_BRANCH + 1);
+  return {
+    route, path, stops, index,
+    progress: path.length * fraction,
+    direction: index % 2 === 1 ? -1 : 1,
+    dwellUntil: 0,
+    lastStop: "",
+    position: samplePath(path, path.length * fraction),
+    heading: 0,
+    frame: null,
+    tileset: null,
+    loading: false,
+    entered: false,
+    lastCameraFrame: null,
+    inverseSourceFrame: null
+  };
+}
 
-  let travelled = 0;
-  let lastTime = performance.now();
-  let dwellUntil = 0;
-  let stopIndex = 0;
-  let currentPosition = null;
-  let currentHeading = 0;
-  let currentFrame = null;
-
-  // A floating, depth-test-independent marker makes the moving train easy to find
-  // even while the 3D Tiles model is below the terrain surface.
-  const markerPosition = new Cesium.CallbackProperty(() => {
-    if (!currentPosition) return Cesium.Cartesian3.fromDegrees(37.620, 55.750, 260);
-    const up = Cesium.Cartesian3.normalize(currentPosition, new Cesium.Cartesian3());
-    return Cesium.Cartesian3.add(
-      currentPosition,
-      Cesium.Cartesian3.multiplyByScalar(up, 90, new Cesium.Cartesian3()),
-      new Cesium.Cartesian3()
+function updateTrainPosition(train) {
+  train.position = samplePath(train.path, train.progress);
+  train.heading = headingAt(train.path, train.progress, train.direction);
+  train.frame = Cesium.Transforms.headingPitchRollToFixedFrame(
+    train.position, new Cesium.HeadingPitchRoll(train.heading, 0, 0)
+  );
+  if (train.tileset && train.inverseSourceFrame) {
+    train.tileset.modelMatrix = Cesium.Matrix4.multiply(
+      train.frame, train.inverseSourceFrame, new Cesium.Matrix4()
     );
-  }, false);
-  const trainMarker = viewer.entities.add({
-    name: "Поезд Московского метро",
-    position: markerPosition,
-    point: {
-      pixelSize: 13,
-      color: Cesium.Color.fromCssColorString("#ff3030"),
-      outlineColor: Cesium.Color.WHITE,
-      outlineWidth: 3,
-      disableDepthTestDistance: Number.POSITIVE_INFINITY
-    },
-    label: {
-      text: "ПОЕЗД МЕТРО\nНАЖМИ, ЧТОБЫ ВОЙТИ",
-      font: "bold 15px sans-serif",
-      fillColor: Cesium.Color.WHITE,
-      outlineColor: Cesium.Color.BLACK,
-      outlineWidth: 4,
-      style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-      showBackground: true,
-      backgroundColor: Cesium.Color.fromCssColorString("#b51f2a").withAlpha(0.94),
-      backgroundPadding: new Cesium.Cartesian2(12, 8),
-      pixelOffset: new Cesium.Cartesian2(0, -25),
-      verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
-      disableDepthTestDistance: Number.POSITIVE_INFINITY,
-      scaleByDistance: new Cesium.NearFarScalar(500, 1.15, 120000, 0.75)
+  }
+}
+
+function distanceToCamera(viewer, train) {
+  return Cesium.Cartesian3.distance(viewer.camera.positionWC, train.position);
+}
+
+async function loadTrainModel(viewer, train, isAlive) {
+  if (train.loading || train.tileset || !isAlive()) return;
+  train.loading = true;
+  try {
+    const tileset = await Cesium.Cesium3DTileset.fromIonAssetId(ASSET_ID);
+    if (!isAlive() || viewer.isDestroyed()) {
+      tileset.destroy();
+      return;
     }
-  });
-  let lastCameraFrame = null;
-  let entered = false;
-  let frame = 0;
+    tileset.maximumScreenSpaceError = 2;
+    tileset.maximumMemoryUsage = 48;
+    tileset.__moscowMetroTrain = train;
+    const sourceCenter = Cesium.Cartesian3.clone(tileset.boundingSphere.center);
+    const sourceFrame = Cesium.Transforms.eastNorthUpToFixedFrame(sourceCenter);
+    train.inverseSourceFrame = Cesium.Matrix4.inverse(sourceFrame, new Cesium.Matrix4());
+    train.tileset = tileset;
+    viewer.scene.primitives.add(tileset);
+    updateTrainPosition(train);
+  } catch (error) {
+    console.error("Metro train model failed to load:", error);
+  } finally {
+    train.loading = false;
+  }
+}
+
+function unloadTrain(viewer, train) {
+  if (!train.tileset || train.entered || viewer.isDestroyed()) return;
+  viewer.scene.primitives.remove(train.tileset);
+  train.tileset = null;
+  train.inverseSourceFrame = null;
+}
+
+export async function addMoscowMetroPilot(viewer, onEnter, onStatus) {
+  const { tracks, stations } = await loadMetroData();
+  if (viewer.isDestroyed()) return () => {};
+  const branches = buildBranchRoutes(tracks);
+  if (!branches.length) throw new Error("В данных метро не найдены непрерывные ветки.");
+
+  const trains = [];
+  let branchNumber = 0;
+  for (const branch of branches) {
+    const heights = await sampleGroundHeights(viewer, branch.points);
+    if (viewer.isDestroyed()) return () => {};
+    const path = makeDistancePath(branch.points, heights);
+    if (path.length < 1500) continue;
+    const stops = stationStops(path, stations, branch.color);
+    for (let i = 0; i < TRAINS_PER_BRANCH; i++) {
+      trains.push(createTrain({ ...branch, number: ++branchNumber }, path, stops, i));
+    }
+  }
+  if (!trains.length) throw new Error("Не удалось построить маршруты для поездов метро.");
+
+  onStatus?.(`Подготовлено веток метро: ${branches.length}. Поезда подгружаются рядом с игроком.`);
+
   let alive = true;
+  let lastTime = performance.now();
+  let lastStreamingCheck = 0;
+  let frame = 0;
+  let activeTrain = null;
+
   const tick = now => {
     if (!alive || viewer.isDestroyed()) return;
-    const dt = Math.min((now - lastTime) / 1000, 0.1);
+    const dt = Math.min((now - lastTime) / 1000, 0.08);
     lastTime = now;
-    if (now >= dwellUntil) {
-      travelled = (travelled + SPEED * dt) % path.length;
-      const nextStop = stopDistances.find((s, i) => i >= stopIndex && s.along >= travelled);
-      if (nextStop && nextStop.along - travelled < SPEED * dt + 1.5) {
-        travelled = nextStop.along;
-        dwellUntil = now + DWELL_SECONDS * 1000;
-        stopIndex = (stopDistances.indexOf(nextStop) + 1) % Math.max(stopDistances.length, 1);
-        onStatus?.("Тестовый поезд: остановка «" + nextStop.name + "»");
+
+    for (const train of trains) {
+      if (now >= train.dwellUntil) {
+        const nextProgress = train.progress + train.direction * SPEED * dt;
+        const reachedEnd = nextProgress >= train.path.length || nextProgress <= 0;
+        if (reachedEnd) {
+          train.progress = Cesium.Math.clamp(nextProgress, 0, train.path.length);
+          train.direction *= -1;
+          train.dwellUntil = now + 1800;
+          train.lastStop = "";
+        } else {
+          train.progress = nextProgress;
+          const nextStop = train.stops.find(stop =>
+            (train.direction > 0 && stop.along > train.progress && stop.along - train.progress < SPEED * dt + 1.2) ||
+            (train.direction < 0 && stop.along < train.progress && train.progress - stop.along < SPEED * dt + 1.2)
+          );
+          if (nextStop && train.lastStop !== nextStop.name) {
+            train.progress = nextStop.along;
+            train.dwellUntil = now + DWELL_SECONDS * 1000;
+            train.lastStop = nextStop.name;
+          }
+        }
+      }
+      updateTrainPosition(train);
+
+      if (train.entered && train.lastCameraFrame && train.frame) {
+        const inversePrevious = Cesium.Matrix4.inverse(train.lastCameraFrame, new Cesium.Matrix4());
+        const localPosition = Cesium.Matrix4.multiplyByPoint(inversePrevious, viewer.camera.positionWC, new Cesium.Cartesian3());
+        const localDirection = Cesium.Matrix4.multiplyByPointAsVector(inversePrevious, viewer.camera.directionWC, new Cesium.Cartesian3());
+        const localUp = Cesium.Matrix4.multiplyByPointAsVector(inversePrevious, viewer.camera.upWC, new Cesium.Cartesian3());
+        const carriedPosition = Cesium.Matrix4.multiplyByPoint(train.frame, localPosition, new Cesium.Cartesian3());
+        const carriedDirection = Cesium.Cartesian3.normalize(Cesium.Matrix4.multiplyByPointAsVector(train.frame, localDirection, new Cesium.Cartesian3()), new Cesium.Cartesian3());
+        const carriedUp = Cesium.Cartesian3.normalize(Cesium.Matrix4.multiplyByPointAsVector(train.frame, localUp, new Cesium.Cartesian3()), new Cesium.Cartesian3());
+        viewer.camera.setView({ destination: carriedPosition, orientation: { direction: carriedDirection, up: carriedUp } });
+        train.lastCameraFrame = Cesium.Matrix4.clone(train.frame, train.lastCameraFrame);
       }
     }
-    const sample = samplePath(path, travelled);
-    currentPosition = sample.position;
-    currentHeading = headingAt(path, travelled);
-    const targetFrame = Cesium.Transforms.headingPitchRollToFixedFrame(
-      currentPosition, new Cesium.HeadingPitchRoll(currentHeading, 0, 0)
-    );
-    const transform = Cesium.Matrix4.multiply(targetFrame, inverseSourceFrame, new Cesium.Matrix4());
-    tileset.modelMatrix = transform;
-    currentFrame = targetFrame;
-    if (entered && lastCameraFrame) {
-      const inversePrevious = Cesium.Matrix4.inverse(lastCameraFrame, new Cesium.Matrix4());
-      const localPosition = Cesium.Matrix4.multiplyByPoint(inversePrevious, viewer.camera.positionWC, new Cesium.Cartesian3());
-      const localDirection = Cesium.Matrix4.multiplyByPointAsVector(inversePrevious, viewer.camera.directionWC, new Cesium.Cartesian3());
-      const localUp = Cesium.Matrix4.multiplyByPointAsVector(inversePrevious, viewer.camera.upWC, new Cesium.Cartesian3());
-      const carriedPosition = Cesium.Matrix4.multiplyByPoint(targetFrame, localPosition, new Cesium.Cartesian3());
-      const carriedDirection = Cesium.Cartesian3.normalize(Cesium.Matrix4.multiplyByPointAsVector(targetFrame, localDirection, new Cesium.Cartesian3()), new Cesium.Cartesian3());
-      const carriedUp = Cesium.Cartesian3.normalize(Cesium.Matrix4.multiplyByPointAsVector(targetFrame, localUp, new Cesium.Cartesian3()), new Cesium.Cartesian3());
-      viewer.camera.setView({ destination: carriedPosition, orientation: { direction: carriedDirection, up: carriedUp } });
-      lastCameraFrame = Cesium.Matrix4.clone(targetFrame, lastCameraFrame);
+
+    if (now - lastStreamingCheck > 650) {
+      lastStreamingCheck = now;
+      const camera = viewer.camera.positionWC;
+      const candidates = trains.map(train => ({
+        train,
+        distance: Cesium.Cartesian3.distance(camera, train.position)
+      })).sort((a, b) => a.distance - b.distance);
+      const keep = new Set(candidates.filter(x =>
+        x.distance < UNLOAD_RADIUS && (x.train.tileset || x.train.loading)
+      ).map(x => x.train));
+      for (const item of candidates) {
+        if (keep.size >= MAX_LOADED_TRAINS) break;
+        if (item.distance <= LOAD_RADIUS) keep.add(item.train);
+      }
+      for (const train of trains) {
+        if (keep.has(train) || train.entered) {
+          if (!train.tileset && !train.loading) loadTrainModel(viewer, train, () => alive);
+        } else {
+          unloadTrain(viewer, train);
+        }
+      }
     }
     frame = requestAnimationFrame(tick);
   };
@@ -273,26 +343,44 @@ export async function addMoscowMetroPilot(viewer, onEnter, onStatus) {
   handler.setInputAction(evt => {
     const picked = viewer.scene.pick(evt.position);
     if (!picked) return;
-    const object = picked.primitive || picked.tileset || picked.content?.tileset;
-    if (picked.id === trainMarker || object === tileset || picked.tileset === tileset || picked.content?.tileset === tileset) {
-      entered = true;
-      onEnter?.({ enter: true, exit: () => { entered = false; lastCameraFrame = null; } });
-      if (currentFrame) {
-        const interiorOffset = Cesium.Matrix4.multiplyByPoint(currentFrame, new Cesium.Cartesian3(0, 0, 1.7), new Cesium.Cartesian3());
-        viewer.camera.setView({ destination: interiorOffset, orientation: { heading: currentHeading, pitch: 0, roll: 0 } });
-        lastCameraFrame = Cesium.Matrix4.clone(currentFrame, new Cesium.Matrix4());
-      }
+    const primitive = picked.primitive || picked.tileset || picked.content?.tileset;
+    const train = primitive?.__moscowMetroTrain;
+    if (!train || !train.frame) return;
+
+    if (activeTrain && activeTrain !== train) {
+      activeTrain.entered = false;
+      activeTrain.lastCameraFrame = null;
     }
+    activeTrain = train;
+    train.entered = true;
+    const interior = Cesium.Matrix4.multiplyByPoint(
+      train.frame, new Cesium.Cartesian3(0, 0, 1.7), new Cesium.Cartesian3()
+    );
+    viewer.camera.setView({
+      destination: interior,
+      orientation: { heading: train.heading, pitch: 0, roll: 0 }
+    });
+    train.lastCameraFrame = Cesium.Matrix4.clone(train.frame, new Cesium.Matrix4());
+    onEnter?.({
+      enter: true,
+      exit: () => {
+        train.entered = false;
+        train.lastCameraFrame = null;
+        if (activeTrain === train) activeTrain = null;
+      }
+    });
   }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
 
-  onStatus?.("Тестовый поезд движется по геометрии красной линии метро.");
+  onStatus?.(`Поезда движутся по ${branches.length} участкам веток метро. Загружаются только ближайшие составы.`);
   return () => {
     alive = false;
     cancelAnimationFrame(frame);
     handler.destroy();
     if (!viewer.isDestroyed()) {
-      viewer.scene.primitives.remove(tileset);
-      viewer.entities.remove(trainMarker);
+      for (const train of trains) {
+        if (train.tileset) viewer.scene.primitives.remove(train.tileset);
+        train.tileset = null;
+      }
     }
   };
 }
