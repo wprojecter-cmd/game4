@@ -230,12 +230,22 @@ async function loadTrainModel(viewer, train, isAlive) {
     train.tileset = tileset;
     viewer.scene.primitives.add(tileset);
     train.labelEntity = viewer.entities.add({
+      name: `Поезд метро · ветка ${train.route.number} · поезд ${train.index + 1}`,
       position: new Cesium.CallbackProperty(() => {
         if (!train.frame) return train.position;
         return Cesium.Matrix4.multiplyByPoint(
           train.frame, new Cesium.Cartesian3(0, 0, 5), new Cesium.Cartesian3()
         );
       }, false),
+      // A small point makes the moving label entity reliably pickable,
+      // matching the previously working clickable train marker.
+      point: {
+        pixelSize: 10,
+        color: Cesium.Color.fromCssColorString("#ff3030"),
+        outlineColor: Cesium.Color.WHITE,
+        outlineWidth: 2,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY
+      },
       label: {
         text: `МЕТРО · ВЕТКА ${train.route.number} · ПОЕЗД ${train.index + 1}`,
         font: "bold 13px sans-serif",
@@ -371,20 +381,29 @@ export async function addMoscowMetroPilot(viewer, onEnter, onStatus) {
 
   const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
   handler.setInputAction(evt => {
-    // drillPick is important here: the label may be drawn over the train and
-    // become the first picked object. Check all objects under the cursor.
+    const picked = viewer.scene.pick(evt.position);
     const pickedObjects = viewer.scene.drillPick(evt.position, 12) || [];
-    const train = pickedObjects.map(picked => {
-      const candidates = [
-        picked?.id,
-        picked?.primitive,
-        picked?.tileset,
-        picked?.content?.tileset,
-        picked?.content?.primitive,
-        picked?.primitive?.tileset
-      ];
-      return candidates.map(candidate => candidate?.__moscowMetroTrain).find(Boolean);
-    }).find(Boolean);
+    const allPicked = [picked, ...pickedObjects].filter(Boolean);
+
+    // Match the actual Entity instance first (the old working marker path),
+    // then fall back to the train metadata attached to picked Cesium objects.
+    let train = trains.find(candidate =>
+      candidate.labelEntity && allPicked.some(item => item.id === candidate.labelEntity)
+    );
+    if (!train) {
+      for (const item of allPicked) {
+        const candidates = [
+          item?.id,
+          item?.primitive,
+          item?.tileset,
+          item?.content?.tileset,
+          item?.content?.primitive,
+          item?.primitive?.tileset
+        ];
+        train = candidates.map(candidate => candidate?.__moscowMetroTrain).find(Boolean);
+        if (train) break;
+      }
+    }
     if (!train || !train.frame || !train.tileset) return;
 
     if (activeTrain && activeTrain !== train) {
@@ -393,6 +412,8 @@ export async function addMoscowMetroPilot(viewer, onEnter, onStatus) {
     }
     activeTrain = train;
     train.entered = true;
+
+    // Same camera-entry technique used by the earlier working metro marker.
     const interior = Cesium.Matrix4.multiplyByPoint(
       train.frame, new Cesium.Cartesian3(0, 0, 1.7), new Cesium.Cartesian3()
     );
@@ -401,6 +422,7 @@ export async function addMoscowMetroPilot(viewer, onEnter, onStatus) {
       orientation: { heading: train.heading, pitch: 0, roll: 0 }
     });
     train.lastCameraFrame = Cesium.Matrix4.clone(train.frame, new Cesium.Matrix4());
+
     onEnter?.({
       enter: true,
       exit: () => {
