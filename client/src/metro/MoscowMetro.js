@@ -379,33 +379,9 @@ export async function addMoscowMetroPilot(viewer, onEnter, onStatus) {
   };
   frame = requestAnimationFrame(tick);
 
-  const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
-  handler.setInputAction(evt => {
-    const picked = viewer.scene.pick(evt.position);
-    const pickedObjects = viewer.scene.drillPick(evt.position, 12) || [];
-    const allPicked = [picked, ...pickedObjects].filter(Boolean);
-
-    // Match the actual Entity instance first (the old working marker path),
-    // then fall back to the train metadata attached to picked Cesium objects.
-    let train = trains.find(candidate =>
-      candidate.labelEntity && allPicked.some(item => item.id === candidate.labelEntity)
-    );
-    if (!train) {
-      for (const item of allPicked) {
-        const candidates = [
-          item?.id,
-          item?.primitive,
-          item?.tileset,
-          item?.content?.tileset,
-          item?.content?.primitive,
-          item?.primitive?.tileset
-        ];
-        train = candidates.map(candidate => candidate?.__moscowMetroTrain).find(Boolean);
-        if (train) break;
-      }
-    }
-    if (!train || !train.frame || !train.tileset) return;
-
+  // Resolve marker clicks in screen space, without triggering Cesium's GPU picking pass.
+  const enterTrain = train => {
+    if (!train || !train.frame || !train.tileset) return false;
     if (activeTrain && activeTrain !== train) {
       activeTrain.entered = false;
       activeTrain.lastCameraFrame = null;
@@ -413,7 +389,6 @@ export async function addMoscowMetroPilot(viewer, onEnter, onStatus) {
     activeTrain = train;
     train.entered = true;
 
-    // Same camera-entry technique used by the earlier working metro marker.
     const interior = Cesium.Matrix4.multiplyByPoint(
       train.frame, new Cesium.Cartesian3(0, 0, 1.7), new Cesium.Cartesian3()
     );
@@ -431,13 +406,38 @@ export async function addMoscowMetroPilot(viewer, onEnter, onStatus) {
         if (activeTrain === train) activeTrain = null;
       }
     });
-  }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+    return true;
+  };
+
+  const handleTrainMarkerClick = position => {
+    if (!position || viewer.isDestroyed()) return false;
+    let nearestTrain = null;
+    let nearestDistance = 34;
+    for (const train of trains) {
+      if (!train.labelEntity || !train.frame || !train.tileset) continue;
+      const markerWorld = Cesium.Matrix4.multiplyByPoint(
+        train.frame, new Cesium.Cartesian3(0, 0, 5), new Cesium.Cartesian3()
+      );
+      const markerScreen = Cesium.SceneTransforms.worldToWindowCoordinates(viewer.scene, markerWorld);
+      if (!markerScreen) continue;
+      const distance = Math.hypot(markerScreen.x - position.x, markerScreen.y - position.y);
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearestTrain = train;
+      }
+    }
+    return nearestTrain ? enterTrain(nearestTrain) : false;
+  };
+
+  viewer.__moscowMetroHandleClick = handleTrainMarkerClick;
 
   onStatus?.(`Поезда движутся по ${branches.length} участкам веток метро. Загружаются только ближайшие составы.`);
   return () => {
     alive = false;
     cancelAnimationFrame(frame);
-    handler.destroy();
+    if (viewer.__moscowMetroHandleClick === handleTrainMarkerClick) {
+      delete viewer.__moscowMetroHandleClick;
+    }
     if (!viewer.isDestroyed()) {
       for (const train of trains) {
         if (train.tileset) viewer.scene.primitives.remove(train.tileset);
