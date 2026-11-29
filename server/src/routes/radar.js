@@ -2,7 +2,7 @@ import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
 
 const router = Router();
-const LIVEFEED_URL = "https://data-feed.flightradar24.com/fr24.feed.api.v1.Feed/LiveFeed";
+const LIVEFEED_URL = process.env.FR24_LIVEFEED_URL || "https://data-feed.flightradar24.com/fr24.feed.api.v1.Feed/LiveFeed";
 const REQUEST_HEX = "00000000410a140dec515f421533335f421d48e116422500001742121d0a0b000102030405060708090a120c000102030405060708090a0b1803300138ac0240c07048005200";
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const TIMEOUT_MS = 12_000;
@@ -120,7 +120,16 @@ function validateGrpcWebProtobuf(hex) {
 }
 
 router.post("/livefeed-probe", requireAuth, async (_req, res) => {
-  // DEMO_BEARER has already been normalized to the fictional placeholder above.
+  const bearer = process.env.FR24_LIVEFEED_BEARER || "fictional_token";
+  const deviceId = process.env.FR24_DEVICE_ID || "web-00000000-0000-4000-8000-000000000000";
+  const platform = process.env.FR24_PLATFORM || "web-radar-lab";
+
+  if (bearer !== "fictional_token") {
+    return res.status(400).json({
+      message: "Для этой лаборатории разрешён только фиктивный FR24_LIVEFEED_BEARER=fictional_token."
+    });
+  }
+
   const startedAt = Date.now();
   let requestBytes;
   let validation;
@@ -144,14 +153,14 @@ router.post("/livefeed-probe", requireAuth, async (_req, res) => {
     const upstream = await fetch(LIVEFEED_URL, {
       method: "POST",
       headers: {
-        authorization: `Bearer ${DEMO_BEARER}`,
+        authorization: `Bearer ${bearer}`,
         "content-type": "application/grpc-web+proto",
         accept: "application/grpc-web+proto",
         origin: "https://www.flightradar24.com",
         "x-grpc-web": "1",
         "x-user-agent": "grpc-web-javascript/0.1",
-        "fr24-device-id": DEMO_DEVICE_ID,
-        "fr24-platform": DEMO_PLATFORM
+        "fr24-device-id": deviceId,
+        "fr24-platform": platform
       },
       body: requestBytes,
       signal: controller.signal
@@ -194,8 +203,8 @@ router.post("/livefeed-probe", requireAuth, async (_req, res) => {
         hex: REQUEST_HEX,
         authorization: "Bearer [REDACTED]",
         bearerConfigured: Boolean(process.env.FR24_LIVEFEED_BEARER?.trim()),
-        deviceId: DEMO_DEVICE_ID,
-        platform: DEMO_PLATFORM,
+        deviceId,
+        platform,
         deviceIdConfigured: Boolean(process.env.FR24_DEVICE_ID?.trim()),
         platformConfigured: Boolean(process.env.FR24_PLATFORM?.trim())
       },
