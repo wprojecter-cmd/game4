@@ -17,12 +17,16 @@ function AircraftMap({ aircraft }) {
       sceneModePicker: false, baseLayerPicker: false, navigationHelpButton: false,
       fullscreenButton: false, infoBox: false, selectionIndicator: false,
       shouldAnimate: false, terrainProvider: new Cesium.EllipsoidTerrainProvider(),
-      imageryProvider: new Cesium.UrlTemplateImageryProvider({
-        url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-        credit: "© OpenStreetMap contributors"
-      })
+      baseLayer: false
     });
     viewerRef.current = viewer;
+    const worldMap = new Cesium.UrlTemplateImageryProvider({
+      url: "https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png",
+      credit: "© OpenStreetMap contributors © CARTO"
+    });
+    viewer.imageryLayers.addImageryProvider(worldMap);
+    viewer.scene.globe.show = true;
+    viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString("#8aa6b5");
     viewer.scene.globe.enableLighting = false;
     viewer.scene.screenSpaceCameraController.enableRotate = false;
     viewer.scene.screenSpaceCameraController.enableTilt = false;
