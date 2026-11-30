@@ -6,8 +6,8 @@ const LIVEFEED_URL = process.env.FR24_LIVEFEED_URL || "https://data-feed.flightr
 
 const REQUEST_HEX = "00000000410a140d9a995f421585eb5e421d1f85164225295c1742121d0a0b000102030405060708090a120c000102030405060708090a0b1803300138ac0240c07048005200";
 
-const MAX_RESPONSE_BYTES = 1024 * 1024;
-const TIMEOUT_MS = 12_000;
+const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+const TIMEOUT_MS = 20_000;
 
 
 function readVarint(buffer, state) {
@@ -446,7 +446,7 @@ router.post("/livefeed-probe", requireAuth, async (req, res) => {
           return res.status(502).json({
             ok: false,
             stage: "upstream-response",
-            message: "Ответ FR24 превышает лимит 1 MiB; чтение остановлено.",
+            message: "Ответ FR24 превышает лимит 4 MiB; чтение остановлено.",
             payloadValidation: validation
           });
         }
