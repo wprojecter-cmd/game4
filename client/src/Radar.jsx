@@ -283,6 +283,7 @@ export default function Radar({ onBack }) {
   const requestInFlightRef = useRef(false);
   const initialLiveRequestSentRef = useRef(false);
   const lastRequestedCenterRef = useRef(null);
+  const lastRequestedZoomRef = useRef(null);
   const aircraft = result?.response?.decoded?.aircraft || [];
 
   useEffect(() => {
@@ -303,7 +304,11 @@ export default function Radar({ onBack }) {
       const currentBounds = viewportBoundsRef.current || viewportBounds;
       if (silent && liveEnabled && currentBounds?.center && lastRequestedCenterRef.current) {
         const movedKm = distanceKm(lastRequestedCenterRef.current, currentBounds.center);
-        if (movedKm < 100) return;
+        const previousHeight = lastRequestedZoomRef.current;
+        const currentHeight = currentBounds.center.height;
+        const zoomChanged = Number.isFinite(previousHeight) && Number.isFinite(currentHeight) &&
+          Math.abs(Math.log(Math.max(1, currentHeight) / Math.max(1, previousHeight))) >= Math.log(1.10);
+        if (movedKm < 100 && !zoomChanged) return;
       }
       const effectivePayload = currentBounds ? buildViewportPayload(payloadHex, currentBounds) : payloadHex.trim();
       const response = await fetch(API + "/api/radar/livefeed-probe", {
@@ -328,7 +333,10 @@ export default function Radar({ onBack }) {
       }
       setResult(data);
       setLastUpdatedAt(new Date());
-      if (data.upstreamOk && currentBounds?.center) lastRequestedCenterRef.current = currentBounds.center;
+      if (data.upstreamOk && currentBounds?.center) {
+        lastRequestedCenterRef.current = currentBounds.center;
+        lastRequestedZoomRef.current = currentBounds.center.height;
+      }
       if (silent && !data.upstreamOk) setError("Последнее автоматическое обновление не удалось; сохраняем предыдущие метки.");
     } catch (e) {
       if (!silent) setError(e.message || "Не удалось отправить запрос");
@@ -344,6 +352,7 @@ export default function Radar({ onBack }) {
     if (!liveEnabled) {
       initialLiveRequestSentRef.current = false;
       lastRequestedCenterRef.current = null;
+      lastRequestedZoomRef.current = null;
       return undefined;
     }
     // Wait for Cesium to publish the first real viewport bounds, then send once immediately.
@@ -383,7 +392,7 @@ export default function Radar({ onBack }) {
       />
       <div style={{ color: "#9ba79c", fontSize: 11, marginTop: 7 }}>Шаблон: {payloadHex.trim().length} hex-символов · {Number.isInteger(payloadBytes) ? payloadBytes : "—"} байт. Перед отправкой координаты автоматически заменяются границами текущего экрана.</div>
       {viewportBounds && <div style={{ color: "#c9ff55", fontSize: 11, marginTop: 7 }}>Границы экрана N/S/W/E: {viewportBounds.north.toFixed(3)} / {viewportBounds.south.toFixed(3)} / {viewportBounds.west.toFixed(3)} / {viewportBounds.east.toFixed(3)}</div>}
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginTop: 14 }}><button disabled={busy || !payloadHex.trim()} onClick={() => send()} style={{ background: "#c9ff55", color: "#11170a", border: 0, borderRadius: 6, padding: "12px 18px", fontWeight: 800, cursor: busy ? "wait" : "pointer", opacity: busy || !payloadHex.trim() ? .6 : 1 }}>{busy ? "ОТПРАВКА..." : "ОТПРАВИТЬ POST СЕЙЧАС"}</button><button onClick={() => setLiveEnabled((value) => !value)} style={{ background: liveEnabled ? "#512d25" : "#202a22", color: liveEnabled ? "#ffd1b8" : "#c9ff55", border: "1px solid #475747", borderRadius: 6, padding: "12px 18px", fontWeight: 800, cursor: "pointer" }}>{liveEnabled ? "■ ОСТАНОВИТЬ LIVE" : "▶ ВКЛЮЧИТЬ LIVE · 3 СЕК"}</button></div><p style={{ color: "#9ba79c", fontSize: 11, marginTop: 8 }}>Проверка камеры каждые 3 секунды; новый запрос отправляется только после смещения центра видимой области минимум на 100 км. Запросы не накладываются друг на друга.</p>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginTop: 14 }}><button disabled={busy || !payloadHex.trim()} onClick={() => send()} style={{ background: "#c9ff55", color: "#11170a", border: 0, borderRadius: 6, padding: "12px 18px", fontWeight: 800, cursor: busy ? "wait" : "pointer", opacity: busy || !payloadHex.trim() ? .6 : 1 }}>{busy ? "ОТПРАВКА..." : "ОТПРАВИТЬ POST СЕЙЧАС"}</button><button onClick={() => setLiveEnabled((value) => !value)} style={{ background: liveEnabled ? "#512d25" : "#202a22", color: liveEnabled ? "#ffd1b8" : "#c9ff55", border: "1px solid #475747", borderRadius: 6, padding: "12px 18px", fontWeight: 800, cursor: "pointer" }}>{liveEnabled ? "■ ОСТАНОВИТЬ LIVE" : "▶ ВКЛЮЧИТЬ LIVE · 3 СЕК"}</button></div><p style={{ color: "#9ba79c", fontSize: 11, marginTop: 8 }}>Проверка камеры каждые 3 секунды; новый запрос отправляется при смещении центра на 100 км или изменении высоты камеры (зума) минимум на 10%. Запросы не накладываются друг на друга.</p>
       <p style={{ color: "#9ba79c", fontSize: 11, lineHeight: 1.6 }}>На сервер передаётся именно HEX из этого поля. Backend проверяет формат gRPC-Web frame и Protobuf перед отправкой. Bearer берётся из FR24_LIVEFEED_BEARER в Environment backend Render; если переменная не задана, используется fictional_token. Значение токена не показывается в интерфейсе. Не добавляйте реальные cookies или данные сессии.</p>
       {error && <div style={{ color: "#ffaaaa", background: "#351b1b", padding: 12, borderRadius: 6, fontSize: 12 }}>{error}</div>}
     </section>
