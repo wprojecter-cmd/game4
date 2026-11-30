@@ -6,11 +6,15 @@ const TOKEN_KEY = "my_subscribers_token";
 const DEFAULT_REQUEST_HEX = "00000000410a140d0000b442150000b4c21d000034c32500003443121d0a0b000102030405060708090a120c000102030405060708090a0b1803300138ac0240c07048005200";
 
 
-function AircraftMap({ aircraft }) {
+function AircraftMap({ aircraft, onSelectAircraft }) {
   const host = useRef(null);
   const viewerRef = useRef(null);
   const entitiesRef = useRef(new Map());
   const firstFrameRef = useRef(true);
+  const aircraftRef = useRef(aircraft);
+  const onSelectRef = useRef(onSelectAircraft);
+  aircraftRef.current = aircraft;
+  onSelectRef.current = onSelectAircraft;
 
   useEffect(() => {
     if (!host.current) return;
@@ -60,6 +64,18 @@ function AircraftMap({ aircraft }) {
     viewer.scene.screenSpaceCameraController.enableLook = false;
     viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(55, 42, 18000000) });
 
+    const clickHandler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
+    clickHandler.setInputAction((movement) => {
+      const picked = viewer.scene.pick(movement.position);
+      const entity = picked?.id;
+      if (!entity || typeof entity.id !== "string" || !entity.id.startsWith("aircraft-")) return;
+      const aircraftId = entity.id.slice("aircraft-".length);
+      const current = aircraftRef.current.find((item, index) =>
+        String(item.id ?? item.callsign ?? `${item.latitude}:${item.longitude}:${index}`) === aircraftId
+      );
+      if (current) onSelectRef.current?.(current);
+    }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+
     // Advance each marker along a short, smooth ECEF interpolation on every rendered frame.
     const removePreRender = viewer.scene.preRender.addEventListener(() => {
       const now = performance.now();
@@ -77,6 +93,7 @@ function AircraftMap({ aircraft }) {
     });
 
     return () => {
+      clickHandler.destroy();
       removePreRender();
       entitiesRef.current.clear();
       if (!viewer.isDestroyed()) viewer.destroy();
@@ -89,7 +106,7 @@ function AircraftMap({ aircraft }) {
     if (!viewer || viewer.isDestroyed()) return;
     const seen = new Set();
     const now = performance.now();
-    const moveDuration = 4800;
+    const moveDuration = 2800;
 
     for (let index = 0; index < aircraft.length; index += 1) {
       const item = aircraft[index];
@@ -175,6 +192,7 @@ export default function Radar({ onBack }) {
   const [error, setError] = useState("");
   const [liveEnabled, setLiveEnabled] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState(null);
+  const [selectedAircraft, setSelectedAircraft] = useState(null);
   const sendRef = useRef(null);
   const requestInFlightRef = useRef(false);
   const aircraft = result?.response?.decoded?.aircraft || [];
@@ -222,7 +240,7 @@ export default function Radar({ onBack }) {
     if (!liveEnabled) return undefined;
     const timer = window.setInterval(() => {
       if (sendRef.current) sendRef.current({ silent: true });
-    }, 5000);
+    }, 3000);
     return () => window.clearInterval(timer);
   }, [liveEnabled]);
 
@@ -251,7 +269,7 @@ export default function Radar({ onBack }) {
         placeholder="Вставь сюда gRPC-Web payload в HEX"
       />
       <div style={{ color: "#9ba79c", fontSize: 11, marginTop: 7 }}>Длина: {payloadHex.trim().length} hex-символов · {Number.isInteger(payloadBytes) ? payloadBytes : "—"} байт</div>
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginTop: 14 }}><button disabled={busy || !payloadHex.trim()} onClick={() => send()} style={{ background: "#c9ff55", color: "#11170a", border: 0, borderRadius: 6, padding: "12px 18px", fontWeight: 800, cursor: busy ? "wait" : "pointer", opacity: busy || !payloadHex.trim() ? .6 : 1 }}>{busy ? "ОТПРАВКА..." : "ОТПРАВИТЬ POST СЕЙЧАС"}</button><button onClick={() => { const next = !liveEnabled; setLiveEnabled(next); if (next) send(); }} style={{ background: liveEnabled ? "#512d25" : "#202a22", color: liveEnabled ? "#ffd1b8" : "#c9ff55", border: "1px solid #475747", borderRadius: 6, padding: "12px 18px", fontWeight: 800, cursor: "pointer" }}>{liveEnabled ? "■ ОСТАНОВИТЬ LIVE" : "▶ ВКЛЮЧИТЬ LIVE · 5 СЕК"}</button></div><p style={{ color: "#9ba79c", fontSize: 11, marginTop: 8 }}>Автообновление отправляет новый запрос каждые 5 секунд, пока включён LIVE. Запросы не накладываются друг на друга.</p>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginTop: 14 }}><button disabled={busy || !payloadHex.trim()} onClick={() => send()} style={{ background: "#c9ff55", color: "#11170a", border: 0, borderRadius: 6, padding: "12px 18px", fontWeight: 800, cursor: busy ? "wait" : "pointer", opacity: busy || !payloadHex.trim() ? .6 : 1 }}>{busy ? "ОТПРАВКА..." : "ОТПРАВИТЬ POST СЕЙЧАС"}</button><button onClick={() => { const next = !liveEnabled; setLiveEnabled(next); if (next) send(); }} style={{ background: liveEnabled ? "#512d25" : "#202a22", color: liveEnabled ? "#ffd1b8" : "#c9ff55", border: "1px solid #475747", borderRadius: 6, padding: "12px 18px", fontWeight: 800, cursor: "pointer" }}>{liveEnabled ? "■ ОСТАНОВИТЬ LIVE" : "▶ ВКЛЮЧИТЬ LIVE · 3 СЕК"}</button></div><p style={{ color: "#9ba79c", fontSize: 11, marginTop: 8 }}>Автообновление отправляет новый запрос каждые 3 секунды, пока включён LIVE. Запросы не накладываются друг на друга.</p>
       <p style={{ color: "#9ba79c", fontSize: 11, lineHeight: 1.6 }}>На сервер передаётся именно HEX из этого поля. Backend проверяет формат gRPC-Web frame и Protobuf перед отправкой. Bearer берётся из FR24_LIVEFEED_BEARER в Environment backend Render; если переменная не задана, используется fictional_token. Значение токена не показывается в интерфейсе. Не добавляйте реальные cookies или данные сессии.</p>
       {error && <div style={{ color: "#ffaaaa", background: "#351b1b", padding: 12, borderRadius: 6, fontSize: 12 }}>{error}</div>}
     </section>
@@ -261,7 +279,31 @@ export default function Radar({ onBack }) {
         <span style={{ color: liveEnabled ? "#c9ff55" : "#9ba79c", font: "12px 'DM Mono',monospace" }}>{liveEnabled ? "● LIVE" : "○ PAUSED"} · {aircraft.length} объектов{lastUpdatedAt ? " · " + lastUpdatedAt.toLocaleTimeString() : ""}</span>
       </div>
       <p style={{ color: "#9ba79c", fontSize: 11, lineHeight: 1.6 }}>Метки построены по предварительной интерпретации Protobuf: поля 2 и 3 считаются широтой и долготой. Это экспериментальный декодер, не подтверждённая схема FR24.</p>
-      <AircraftMap aircraft={aircraft} />
+      <AircraftMap aircraft={aircraft} onSelectAircraft={setSelectedAircraft} />
+      {selectedAircraft && <div style={{ background: "#080c0a", border: "1px solid #c9ff55", borderRadius: 8, padding: 14, marginTop: 12 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+          <strong style={{ color: "#c9ff55" }}>ИНФОРМАЦИЯ О РЕЙСЕ</strong>
+          <button onClick={() => setSelectedAircraft(null)} style={{ background: "#202a22", color: "#dce8d8", border: "1px solid #475747", borderRadius: 5, padding: "6px 10px", cursor: "pointer" }}>Закрыть ✕</button>
+        </div>
+        <div style={{ fontSize: 20, fontWeight: 800, marginTop: 10 }}>{selectedAircraft.callsign || "Позывной неизвестен"}</div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(145px,1fr))", gap: 10, marginTop: 12 }}>
+          {[
+            ["ID объекта", selectedAircraft.id],
+            ["Широта", Number.isFinite(selectedAircraft.latitude) ? selectedAircraft.latitude.toFixed(5) + "°" : null],
+            ["Долгота", Number.isFinite(selectedAircraft.longitude) ? selectedAircraft.longitude.toFixed(5) + "°" : null],
+            ["Курс · поле 4", selectedAircraft.heading],
+            ["Высота · поле 5", selectedAircraft.altitudeRaw],
+            ["Скорость · поле 6", selectedAircraft.speedRaw],
+            ["Доп. поле 7", selectedAircraft.field7],
+            ["Последнее обновление · поле 9", selectedAircraft.lastUpdate],
+            ["Время · поле 15", selectedAircraft.timestampMs == null ? null : new Date(selectedAircraft.timestampMs).toLocaleString()]
+          ].filter(([, value]) => value !== null && value !== undefined && value !== "").map(([label, value]) => <div key={label} style={{ background: "#101715", borderRadius: 5, padding: 9 }}>
+            <div style={{ color: "#9ba79c", fontSize: 10 }}>{label}</div>
+            <div style={{ color: "#edf3eb", font: "12px 'DM Mono',monospace", marginTop: 4, overflowWrap: "anywhere" }}>{String(value)}</div>
+          </div>)}
+        </div>
+        <p style={{ color: "#9ba79c", fontSize: 10, lineHeight: 1.5, marginBottom: 0 }}>Показываются только данные, найденные в текущем ответе. Единицы измерения и семантика полей 4–9/15 пока экспериментальные и не подтверждены официальной схемой FR24.</p>
+      </div>}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(190px,1fr))", gap: 8, marginTop: 12 }}>
         {aircraft.slice(0, 12).map((item, index) => <div key={String(item.id || index)} style={{ background: "#080c0a", border: "1px solid #354238", borderRadius: 6, padding: 10, fontSize: 11 }}>
           <b style={{ color: "#c9ff55" }}>{item.callsign || ("ID " + (item.id ?? index))}</b>
