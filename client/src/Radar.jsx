@@ -68,6 +68,7 @@ function AircraftMap({ aircraft }) {
         ].filter(Boolean).join("<br/>")
       });
     }
+    if (aircraft.length) viewer.zoomTo(viewer.entities);
   }, [aircraft]);
 
   return <div ref={host} style={{ width: "100%", height: 470, marginTop: 12, borderRadius: 8, overflow: "hidden", border: "1px solid #475747" }} />;
