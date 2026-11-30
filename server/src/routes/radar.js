@@ -110,6 +110,159 @@ function validateGrpcWebProtobuf(hex) {
   };
 }
 
+
+function decodeProtobufMessage(buffer, depth = 0) {
+  if (depth > 4) return { valid: false, reason: "Максимальная глубина вложенности." };
+  const state = { offset: 0 };
+  const fields = [];
+  try {
+    while (state.offset < buffer.length) {
+      const tag = readVarint(buffer, state);
+      const fieldNumber = Number(tag >> 3n);
+      const wireType = Number(tag & 7n);
+      if (fieldNumber < 1 || fieldNumber > 536870911) throw new Error("Недопустимый номер поля.");
+
+      if (wireType === 0) {
+        fields.push({ fieldNumber, wireType, value: readVarint(buffer, state).toString() });
+      } else if (wireType === 1 || wireType === 5) {
+        const size = wireType === 1 ? 8 : 4;
+        if (state.offset + size > buffer.length) throw new Error("Поле fixed-width обрезано.");
+        const bytes = buffer.subarray(state.offset, state.offset + size);
+        fields.push({
+          fieldNumber,
+          wireType,
+          byteLength: size,
+          value: wireType === 1 ? bytes.readDoubleLE(0) : bytes.readFloatLE(0)
+        });
+        state.offset += size;
+      } else if (wireType === 2) {
+        const lengthValue = readVarint(buffer, state);
+        if (lengthValue > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("Недопустимая длина поля.");
+        const length = Number(lengthValue);
+        if (state.offset + length > buffer.length) throw new Error("Length-delimited поле обрезано.");
+        const bytes = buffer.subarray(state.offset, state.offset + length);
+        const utf8 = bytes.toString("utf8");
+        const isUtf8Text = !utf8.includes("\uFFFD") && /^[\x09\x0A\x0D\x20-\x7E]*$/.test(utf8);
+        let nested = null;
+        if (depth < 4 && bytes.length > 0) {
+          const candidate = decodeProtobufMessage(bytes, depth + 1);
+          if (candidate.valid && candidate.fields.length > 0) nested = candidate.fields;
+        }
+        fields.push({
+          fieldNumber,
+          wireType,
+          byteLength: length,
+          ...(isUtf8Text ? { text: utf8 } : {}),
+          ...(nested ? { nestedFields: nested } : {}),
+          hex: bytes.toString("hex")
+        });
+        state.offset += length;
+      } else {
+        throw new Error("Недопустимый Protobuf wire type: " + wireType);
+      }
+    }
+    return { valid: true, fields };
+  } catch (error) {
+    return { valid: false, reason: error.message, fields };
+  }
+}
+
+function decodeGrpcWebResponse(responseBytes, responseHeaders) {
+  const result = {
+    format: "gRPC-Web binary",
+    validFrames: true,
+    dataFrames: [],
+    trailers: {},
+    grpcStatus: responseHeaders["grpc-status"] ?? null,
+    grpcMessage: responseHeaders["grpc-message"] ?? null,
+    jsonMessages: [],
+    protobufMessages: [],
+    decodeStatus: "no-data",
+    schemaVerified: false
+  };
+
+  let offset = 0;
+  while (offset < responseBytes.length) {
+    if (offset + 5 > responseBytes.length) {
+      result.validFrames = false;
+      result.frameError = "Остаток ответа короче 5-байтового заголовка gRPC-Web.";
+      break;
+    }
+    const flags = responseBytes[offset];
+    const length = responseBytes.readUInt32BE(offset + 1);
+    offset += 5;
+    if (offset + length > responseBytes.length) {
+      result.validFrames = false;
+      result.frameError = "Объявленная длина gRPC-Web frame превышает оставшиеся байты.";
+      break;
+    }
+    const payload = responseBytes.subarray(offset, offset + length);
+    offset += length;
+
+    if ((flags & 0x80) !== 0) {
+      const trailerText = payload.toString("utf8");
+      for (const line of trailerText.split(/\r?\n/)) {
+        const separator = line.indexOf(":");
+        if (separator > 0) {
+          const name = line.slice(0, separator).trim().toLowerCase();
+          const value = line.slice(separator + 1).trim();
+          result.trailers[name] = value;
+        }
+      }
+      result.grpcStatus = result.trailers["grpc-status"] ?? result.grpcStatus;
+      result.grpcMessage = result.trailers["grpc-message"] ?? result.grpcMessage;
+      continue;
+    }
+
+    if ((flags & 0x01) !== 0) {
+      result.dataFrames.push({ flags, byteLength: length, decoded: false, reason: "Сжатый gRPC-Web frame; алгоритм распаковки не определён." });
+      continue;
+    }
+    if (flags !== 0) {
+      result.dataFrames.push({ flags, byteLength: length, decoded: false, reason: "Неизвестные флаги gRPC-Web frame." });
+      continue;
+    }
+
+    const jsonText = payload.toString("utf8");
+    let json = null;
+    try {
+      json = JSON.parse(jsonText);
+    } catch {
+      // The normal binary Protobuf path is handled below.
+    }
+    if (json !== null) {
+      result.jsonMessages.push(json);
+      result.dataFrames.push({ flags, byteLength: length, decoded: true, format: "JSON" });
+    } else {
+      const decoded = decodeProtobufMessage(payload);
+      result.protobufMessages.push(decoded);
+      result.dataFrames.push({
+        flags,
+        byteLength: length,
+        decoded: decoded.valid,
+        format: "Protobuf",
+        ...(decoded.reason ? { reason: decoded.reason } : {})
+      });
+    }
+  }
+
+  if (result.grpcStatus === null) {
+    result.grpcStatus = responseHeaders["grpc-status"] ?? null;
+  }
+  const grpcSucceeded = result.grpcStatus === "0";
+  const hasDecodedData = result.jsonMessages.length > 0 ||
+    result.protobufMessages.some((message) => message.valid && message.fields.length > 0);
+  result.decodeStatus = !result.validFrames
+    ? "invalid-grpc-web-frames"
+    : !grpcSucceeded
+      ? (result.grpcStatus === null ? "grpc-status-missing" : "grpc-error")
+      : hasDecodedData
+        ? "decoded-generic-payload"
+        : "grpc-ok-no-application-data";
+  result.note = "Protobuf разобран по wire format без схемы FR24. Номера и значения полей показаны структурно; названия полей, типы самолётов и координаты нельзя достоверно определить без официальной схемы LiveFeed.";
+  return result;
+}
+
 router.post("/livefeed-probe", requireAuth, async (_req, res) => {
   const bearer = process.env.FR24_LIVEFEED_BEARER || "fictional_token";
   const deviceId = process.env.FR24_DEVICE_ID || "web-00000000-0000-4000-8000-000000000000";
@@ -171,6 +324,8 @@ router.post("/livefeed-probe", requireAuth, async (_req, res) => {
 
     const responseBytes = Buffer.concat(chunks);
     const responseHeaders = {};
+    // Decode gRPC-Web frames and generic JSON/Protobuf payloads without assuming the private FR24 schema.
+
     for (const name of ["content-type", "grpc-status", "grpc-message", "server", "date", "content-encoding", "content-length"]) {
       const value = upstream.headers.get(name);
       if (value) responseHeaders[name] = value;
@@ -202,7 +357,8 @@ router.post("/livefeed-probe", requireAuth, async (_req, res) => {
         byteLength: responseBytes.length,
         hex: responseBytes.toString("hex"),
         base64: responseBytes.toString("base64"),
-        utf8Preview: responseBytes.toString("utf8").replace(/[^\x20-\x7E\r\n\t]/g, ".").slice(0, 4000)
+        utf8Preview: responseBytes.toString("utf8").replace(/[^\x20-\x7E\r\n\t]/g, ".").slice(0, 4000),
+        decoded: decodeGrpcWebResponse(responseBytes, responseHeaders)
       },
       elapsedMs: Date.now() - startedAt,
       note: "Локальная проверка payload выполнена отдельно. Затем отправлен HTTP-запрос с заведомо фиктивными credentials; HTTP-ответ FR24 приведён без подмены."
