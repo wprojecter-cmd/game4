@@ -1,14 +1,84 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import * as Cesium from "cesium";
 
 const API = import.meta.env.VITE_API_URL || "";
 const TOKEN_KEY = "my_subscribers_token";
 const DEFAULT_REQUEST_HEX = "00000000410a140d9a995f421585eb5e421d1f85164225295c1742121d0a0b000102030405060708090a120c000102030405060708090a0b1803300138ac0240c07048005200";
+
+
+function AircraftMap({ aircraft }) {
+  const host = useRef(null);
+  const viewerRef = useRef(null);
+
+  useEffect(() => {
+    if (!host.current) return;
+    const viewer = new Cesium.Viewer(host.current, {
+      animation: false, timeline: false, geocoder: false, homeButton: false,
+      sceneModePicker: false, baseLayerPicker: false, navigationHelpButton: false,
+      fullscreenButton: false, infoBox: false, selectionIndicator: false,
+      shouldAnimate: false, terrainProvider: new Cesium.EllipsoidTerrainProvider(),
+      imageryProvider: new Cesium.UrlTemplateImageryProvider({
+        url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        credit: "© OpenStreetMap contributors"
+      })
+    });
+    viewerRef.current = viewer;
+    viewer.scene.globe.enableLighting = false;
+    viewer.scene.screenSpaceCameraController.enableRotate = false;
+    viewer.scene.screenSpaceCameraController.enableTilt = false;
+    viewer.scene.screenSpaceCameraController.enableLook = false;
+    viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(55, 42, 18000000) });
+    return () => {
+      if (!viewer.isDestroyed()) viewer.destroy();
+      viewerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || viewer.isDestroyed()) return;
+    viewer.entities.removeAll();
+    for (const item of aircraft) {
+      const callsign = item.callsign || (item.id ? "ID " + item.id : "Aircraft");
+      viewer.entities.add({
+        position: Cesium.Cartesian3.fromDegrees(item.longitude, item.latitude),
+        point: {
+          pixelSize: 9,
+          color: Cesium.Color.fromCssColorString("#c9ff55"),
+          outlineColor: Cesium.Color.fromCssColorString("#101715"),
+          outlineWidth: 2,
+          disableDepthTestDistance: Number.POSITIVE_INFINITY
+        },
+        label: {
+          text: callsign,
+          font: "11px sans-serif",
+          fillColor: Cesium.Color.WHITE,
+          outlineColor: Cesium.Color.BLACK,
+          outlineWidth: 3,
+          style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+          pixelOffset: new Cesium.Cartesian2(0, -15),
+          distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 900000)
+        },
+        description: [
+          "Позывной: " + callsign,
+          "Координаты: " + item.latitude.toFixed(5) + ", " + item.longitude.toFixed(5),
+          item.heading == null ? "" : "Курс (поле 4): " + item.heading,
+          item.altitudeRaw == null ? "" : "Высота (поле 5, единицы не подтверждены): " + item.altitudeRaw,
+          item.speedRaw == null ? "" : "Скорость (поле 6, единицы не подтверждены): " + item.speedRaw
+        ].filter(Boolean).join("<br/>")
+      });
+    }
+  }, [aircraft]);
+
+  return <div ref={host} style={{ width: "100%", height: 470, marginTop: 12, borderRadius: 8, overflow: "hidden", border: "1px solid #475747" }} />;
+}
 
 export default function Radar({ onBack }) {
   const [payloadHex, setPayloadHex] = useState(DEFAULT_REQUEST_HEX);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
+  const aircraft = result?.response?.decoded?.aircraft || [];
 
   async function send() {
     setBusy(true); setError(""); setResult(null);
@@ -68,6 +138,22 @@ export default function Radar({ onBack }) {
       <p style={{ color: "#9ba79c", fontSize: 11, lineHeight: 1.6 }}>На сервер передаётся именно HEX из этого поля. Backend проверяет формат gRPC-Web frame и Protobuf перед отправкой. Bearer берётся из FR24_LIVEFEED_BEARER в Environment backend Render; если переменная не задана, используется fictional_token. Значение токена не показывается в интерфейсе. Не добавляйте реальные cookies или данные сессии.</p>
       {error && <div style={{ color: "#ffaaaa", background: "#351b1b", padding: 12, borderRadius: 6, fontSize: 12 }}>{error}</div>}
     </section>
+    {result && aircraft.length > 0 && <section style={panel}>
+      <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+        <strong>LIVEFEED MAP</strong>
+        <span style={{ color: "#c9ff55", font: "12px 'DM Mono',monospace" }}>{aircraft.length} объектов</span>
+      </div>
+      <p style={{ color: "#9ba79c", fontSize: 11, lineHeight: 1.6 }}>Метки построены по предварительной интерпретации Protobuf: поля 2 и 3 считаются широтой и долготой. Это экспериментальный декодер, не подтверждённая схема FR24.</p>
+      <AircraftMap aircraft={aircraft} />
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(190px,1fr))", gap: 8, marginTop: 12 }}>
+        {aircraft.slice(0, 12).map((item, index) => <div key={String(item.id || index)} style={{ background: "#080c0a", border: "1px solid #354238", borderRadius: 6, padding: 10, fontSize: 11 }}>
+          <b style={{ color: "#c9ff55" }}>{item.callsign || ("ID " + (item.id ?? index))}</b>
+          <div style={{ color: "#d4dfd2", marginTop: 4 }}>{item.latitude.toFixed(4)}, {item.longitude.toFixed(4)}</div>
+          <div style={{ color: "#9ba79c", marginTop: 3 }}>Курс: {item.heading ?? "—"} · Поле 5: {item.altitudeRaw ?? "—"} · Поле 6: {item.speedRaw ?? "—"}</div>
+        </div>)}
+      </div>
+      {aircraft.length > 12 && <p style={{ color: "#9ba79c", fontSize: 11 }}>Показаны первые 12 записей из {aircraft.length}; на карте отображаются все найденные объекты.</p>}
+    </section>}
     {result && <section style={panel}>
       <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}><strong>UPSTREAM RESPONSE</strong><span style={{ color: result.response.httpStatus >= 200 && result.response.httpStatus < 300 ? "#c9ff55" : "#ffbf69", font: "12px 'DM Mono',monospace" }}>HTTP {result.response.httpStatus} {result.response.httpStatusText} · {result.elapsedMs} ms</span></div>
       <p style={{ color: "#9ba79c", fontSize: 11 }}>Получено {result.response.byteLength} байт · {result.response.contentType || "content-type отсутствует"}</p>
