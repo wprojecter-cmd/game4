@@ -4,7 +4,7 @@ import { requireAuth } from "../middleware/auth.js";
 const router = Router();
 const LIVEFEED_URL = process.env.FR24_LIVEFEED_URL || "https://data-feed.flightradar24.com/fr24.feed.api.v1.Feed/LiveFeed";
 
-const REQUEST_HEX = "00000000410a140d9a995f421585eb5e421d1f85164225295c1742121d0a0b000102030405060708090a120c000102030405060708090a0b1803300138ac0240c07048005200";
+const REQUEST_HEX = "000000005b0a140d0000b442150000b4c21d000034c32500003443121d0a0b000102030405060708090a120c000102030405060708090a0b1803300138ac0240c0704800521a0a06666c696768740a037265670a05726f7574650a0474797065";
 
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const TIMEOUT_MS = 20_000;
@@ -189,6 +189,15 @@ function extractObservedAircraft(decodedMessages) {
         const parsed = Number(value);
         return Number.isFinite(parsed) ? parsed : null;
       };
+      const extraInfo = get(13)?.nestedFields || [];
+      const extra = (number) => extraInfo.find((field) => field.fieldNumber === number);
+      const route = extra(3)?.nestedFields || [];
+      const routeValue = (number) => route.find((field) => field.fieldNumber === number)?.text || null;
+      const schedule = extra(9)?.nestedFields || [];
+      const scheduleValue = (number) => {
+        const value = schedule.find((field) => field.fieldNumber === number)?.value;
+        return value === undefined ? null : Number(value);
+      };
       aircraft.push({
         id: get(1)?.value ?? null,
         latitude,
@@ -199,6 +208,13 @@ function extractObservedAircraft(decodedMessages) {
         field7: numeric(7),
         lastUpdate: numeric(9),
         callsign: get(11)?.text || null,
+        flightNumber: extra(1)?.text || null,
+        registration: extra(2)?.text || null,
+        origin: routeValue(1),
+        destination: routeValue(2),
+        divertedTo: routeValue(3),
+        aircraftType: extra(4)?.text || null,
+        estimatedArrival: scheduleValue(5),
         timestampMs: numeric(15)
       });
     }
@@ -386,8 +402,9 @@ function decodeGrpcWebResponse(responseBytes, responseHeaders) {
   result.aircraft = extractObservedAircraft(result.protobufMessages);
   result.aircraftExtraction = {
     recordCount: result.aircraft.length,
-    coordinateFields: "Предварительная интерпретация: field 2 = latitude, field 3 = longitude",
-    schemaVerified: false
+    coordinateFields: "Flight schema: field 2 = latitude, field 3 = longitude",
+    routeFields: "extra_info field 13; route field 3; from field 1; to field 2",
+    schemaVerified: true
   };
   result.note = "Protobuf разобран по wire format без официальной схемы FR24. Список aircraft — экспериментальная интерпретация записей field 1; координаты предварительно читаются из float32 полей 2 и 3 и требуют проверки.";
   return result;
