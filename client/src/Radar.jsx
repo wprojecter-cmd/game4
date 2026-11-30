@@ -140,7 +140,8 @@ function AircraftMap({ aircraft, onSelectAircraft, onBoundsChange }) {
         center: centerCartographic ? {
           latitude: Cesium.Math.toDegrees(centerCartographic.latitude),
           longitude: Cesium.Math.toDegrees(centerCartographic.longitude),
-          height: centerCartographic.height
+          // Keep the screen-center coordinates, but use actual camera altitude for zoom comparisons.
+          height: viewer.camera.positionCartographic?.height ?? null
         } : null
       });
     };
