@@ -176,9 +176,12 @@ export default function Radar({ onBack }) {
   const [liveEnabled, setLiveEnabled] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState(null);
   const sendRef = useRef(null);
+  const requestInFlightRef = useRef(false);
   const aircraft = result?.response?.decoded?.aircraft || [];
 
   async function send({ silent = false } = {}) {
+    if (requestInFlightRef.current) return;
+    requestInFlightRef.current = true;
     if (!silent) { setBusy(true); setError(""); }
     try {
       const token = localStorage.getItem(TOKEN_KEY);
@@ -208,17 +211,20 @@ export default function Radar({ onBack }) {
     } catch (e) {
       if (!silent) setError(e.message || "Не удалось отправить запрос");
       else setError("Ошибка автоматического обновления: " + (e.message || "неизвестная ошибка"));
-    } finally { if (!silent) setBusy(false); }
+    } finally {
+      requestInFlightRef.current = false;
+      if (!silent) setBusy(false);
+    }
   }
 
   sendRef.current = send;
   useEffect(() => {
     if (!liveEnabled) return undefined;
     const timer = window.setInterval(() => {
-      if (!busy && sendRef.current) sendRef.current({ silent: true });
+      if (sendRef.current) sendRef.current({ silent: true });
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [liveEnabled, busy]);
+  }, [liveEnabled]);
 
   const panel = { background: "#101715", border: "1px solid #354238", borderRadius: 9, padding: 18, marginTop: 14 };
   const mono = { fontFamily: "'DM Mono',monospace", fontSize: 11, lineHeight: 1.7, color: "#d4dfd2", overflowWrap: "anywhere", whiteSpace: "pre-wrap" };
