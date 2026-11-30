@@ -12,7 +12,7 @@ function encodeFloat32LE(value) {
 }
 
 function buildViewportPayload(baseHex, bounds) {
-  const clean = baseHex.replace(/\\s+/g, "").toLowerCase();
+  const clean = baseHex.replace(/\s+/g, "").toLowerCase();
   const nestedStart = 14;
   const nestedEnd = nestedStart + 40;
   if (clean.length < nestedEnd || clean.slice(10, 14) !== "0a14") {
