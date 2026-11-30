@@ -20,11 +20,42 @@ function AircraftMap({ aircraft }) {
       baseLayer: false
     });
     viewerRef.current = viewer;
-    const worldMap = new Cesium.UrlTemplateImageryProvider({
-      url: "https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png",
-      credit: "© OpenStreetMap contributors © CARTO"
-    });
-    viewer.imageryLayers.addImageryProvider(worldMap);
+    // Use the same public Vite environment variable as the main game.
+    // The token stays in the frontend environment configuration, not in source code.
+    Cesium.Ion.defaultAccessToken = import.meta.env.VITE_CESIUM_ION_TOKEN || "";
+
+    const addFallbackMap = () => {
+      if (viewer.isDestroyed()) return;
+      viewer.imageryLayers.removeAll();
+      viewer.imageryLayers.addImageryProvider(new Cesium.UrlTemplateImageryProvider({
+        url: "https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png",
+        credit: "© OpenStreetMap contributors © CARTO"
+      }));
+    };
+
+    if (import.meta.env.VITE_CESIUM_ION_TOKEN) {
+      Cesium.IonImageryProvider.fromAssetId(2).then((imagery) => {
+        if (viewer.isDestroyed()) return;
+        viewer.imageryLayers.removeAll();
+        viewer.imageryLayers.addImageryProvider(imagery);
+      }).catch((error) => {
+        console.error("Radar Cesium Ion imagery failed; using fallback map:", error);
+        addFallbackMap();
+      });
+
+      Cesium.createWorldTerrainAsync({
+        requestWaterMask: true,
+        requestVertexNormals: true
+      }).then((terrain) => {
+        if (!viewer.isDestroyed()) viewer.terrainProvider = terrain;
+      }).catch((error) => {
+        console.error("Radar Cesium terrain failed:", error);
+      });
+    } else {
+      console.warn("VITE_CESIUM_ION_TOKEN is not configured; radar uses fallback map.");
+      addFallbackMap();
+    }
+
     viewer.scene.globe.show = true;
     viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString("#8aa6b5");
     viewer.scene.globe.enableLighting = false;
