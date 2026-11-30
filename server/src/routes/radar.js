@@ -167,9 +167,93 @@ function decodeProtobufMessage(buffer, depth = 0) {
   }
 }
 
+
+function decodeObservedResponseShape(payload) {
+  try {
+    const root = [];
+    const state = { offset: 0 };
+    while (state.offset < payload.length) {
+      const tag = readVarint(payload, state);
+      const fieldNumber = Number(tag >> 3n);
+      const wireType = Number(tag & 7n);
+      if (fieldNumber < 1) return { matched: false };
+      if (wireType === 0) {
+        root.push({ fieldNumber, wireType, value: readVarint(payload, state).toString() });
+      } else if (wireType === 2) {
+        const lengthValue = readVarint(payload, state);
+        if (lengthValue > BigInt(Number.MAX_SAFE_INTEGER)) return { matched: false };
+        const length = Number(lengthValue);
+        if (state.offset + length > payload.length) return { matched: false };
+        root.push({ fieldNumber, wireType, bytes: payload.subarray(state.offset, state.offset + length) });
+        state.offset += length;
+      } else if (wireType === 1 || wireType === 5) {
+        const size = wireType === 1 ? 8 : 4;
+        if (state.offset + size > payload.length) return { matched: false };
+        root.push({ fieldNumber, wireType });
+        state.offset += size;
+      } else {
+        return { matched: false };
+      }
+    }
+
+    const repeatedContainer = root.filter((field) => field.fieldNumber === 2 && field.wireType === 2);
+    const topLevelNumber = root.filter((field) => field.fieldNumber === 4 && field.wireType === 0);
+    if (repeatedContainer.length !== 1 || topLevelNumber.length !== 1) return { matched: false };
+
+    const entriesState = { offset: 0 };
+    const entries = [];
+    const container = repeatedContainer[0].bytes;
+    while (entriesState.offset < container.length) {
+      const tag = readVarint(container, entriesState);
+      const fieldNumber = Number(tag >> 3n);
+      const wireType = Number(tag & 7n);
+      if (fieldNumber !== 1 || wireType !== 2) return { matched: false };
+      const lengthValue = readVarint(container, entriesState);
+      if (lengthValue > BigInt(Number.MAX_SAFE_INTEGER)) return { matched: false };
+      const length = Number(lengthValue);
+      if (entriesState.offset + length > container.length) return { matched: false };
+      const entryBytes = container.subarray(entriesState.offset, entriesState.offset + length);
+      entriesState.offset += length;
+
+      const entryState = { offset: 0 };
+      const entryFields = [];
+      while (entryState.offset < entryBytes.length) {
+        const entryTag = readVarint(entryBytes, entryState);
+        const entryFieldNumber = Number(entryTag >> 3n);
+        const entryWireType = Number(entryTag & 7n);
+        if (entryWireType !== 0) return { matched: false };
+        entryFields.push({
+          fieldNumber: entryFieldNumber,
+          value: readVarint(entryBytes, entryState).toString()
+        });
+      }
+      const indexFields = entryFields.filter((field) => field.fieldNumber === 1);
+      const valueFields = entryFields.filter((field) => field.fieldNumber === 2);
+      if (indexFields.length !== 1 || valueFields.length !== 1 || entryFields.length !== 2) {
+        return { matched: false };
+      }
+      entries.push({ index: indexFields[0].value, value: valueFields[0].value });
+    }
+
+    if (entries.length === 0) return { matched: false };
+    return {
+      matched: true,
+      format: "observed-repeated-protobuf-records",
+      recordCount: entries.length,
+      records: entries,
+      topLevelField4Value: topLevelNumber[0].value,
+      schemaVerified: false,
+      note: "Точная структурная расшифровка совпавшего образца wire format. Назначение индексов, значений и поля 4 не установлено без официальной схемы FR24."
+    };
+  } catch {
+    return { matched: false };
+  }
+}
+
 function decodeGrpcWebResponse(responseBytes, responseHeaders) {
   const result = {
     format: "gRPC-Web binary",
+    observedPayloads: [],
     validFrames: true,
     dataFrames: [],
     trailers: {},
@@ -234,6 +318,8 @@ function decodeGrpcWebResponse(responseBytes, responseHeaders) {
       result.jsonMessages.push(json);
       result.dataFrames.push({ flags, byteLength: length, decoded: true, format: "JSON" });
     } else {
+      const observed = decodeObservedResponseShape(payload);
+      if (observed.matched) result.observedPayloads.push(observed);
       const decoded = decodeProtobufMessage(payload);
       result.protobufMessages.push(decoded);
       result.dataFrames.push({
