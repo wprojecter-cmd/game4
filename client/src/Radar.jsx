@@ -13,14 +13,30 @@ function encodeFloat32LE(value) {
 
 function buildViewportPayload(baseHex, bounds) {
   const clean = baseHex.replace(/\s+/g, "").toLowerCase();
-  const nestedStart = 14;
-  const nestedEnd = nestedStart + 40;
-  if (clean.length < nestedEnd || clean.slice(10, 14) !== "0a14") {
-    throw new Error("Структура исходного payload изменилась: не удалось найти блок границ камеры.");
+  // Observed protobuf: field 1 is a 20-byte message containing four fixed32 fields.
+  // Keep the protobuf tags (0d, 15, 1d, 25) and replace only their 4-byte values.
+  if (
+    clean.length < 108 ||
+    clean.slice(10, 14) !== "0a14" ||
+    clean.slice(14, 16) !== "0d" ||
+    clean.slice(24, 26) !== "15" ||
+    clean.slice(34, 36) !== "1d" ||
+    clean.slice(44, 46) !== "25"
+  ) {
+    throw new Error("Структура исходного payload не совпадает с ожидаемым блоком BoundingBox.");
   }
   const values = [bounds.north, bounds.south, bounds.west, bounds.east];
   if (!values.every(Number.isFinite)) throw new Error("Не удалось вычислить границы видимой области.");
-  return clean.slice(0, nestedStart) + values.map(encodeFloat32LE).join("") + clean.slice(nestedEnd);
+  if (bounds.north < bounds.south || bounds.north > 90 || bounds.south < -90 ||
+      bounds.west < -180 || bounds.west > 180 || bounds.east < -180 || bounds.east > 180) {
+    throw new Error("Границы камеры выходят за допустимый географический диапазон.");
+  }
+  const [north, south, west, east] = values.map(encodeFloat32LE);
+  return clean.slice(0, 16) + north +
+    clean.slice(24, 26) + south +
+    clean.slice(34, 36) + west +
+    clean.slice(44, 46) + east +
+    clean.slice(54);
 }
 
 
@@ -240,6 +256,7 @@ export default function Radar({ onBack }) {
   const [lastUpdatedAt, setLastUpdatedAt] = useState(null);
   const [selectedAircraft, setSelectedAircraft] = useState(null);
   const [viewportBounds, setViewportBounds] = useState(null);
+  const viewportBoundsRef = useRef(null);
   const sendRef = useRef(null);
   const requestInFlightRef = useRef(false);
   const aircraft = result?.response?.decoded?.aircraft || [];
@@ -259,7 +276,8 @@ export default function Radar({ onBack }) {
     if (!silent) { setBusy(true); setError(""); }
     try {
       const token = localStorage.getItem(TOKEN_KEY);
-      const effectivePayload = viewportBounds ? buildViewportPayload(payloadHex, viewportBounds) : payloadHex.trim();
+      const currentBounds = viewportBoundsRef.current || viewportBounds;
+      const effectivePayload = currentBounds ? buildViewportPayload(payloadHex, currentBounds) : payloadHex.trim();
       const response = await fetch(API + "/api/radar/livefeed-probe", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
@@ -337,7 +355,7 @@ export default function Radar({ onBack }) {
         <span style={{ color: liveEnabled ? "#c9ff55" : "#9ba79c", font: "12px 'DM Mono',monospace" }}>{liveEnabled ? "● LIVE" : "○ PAUSED"} · {aircraft.length} объектов{lastUpdatedAt ? " · " + lastUpdatedAt.toLocaleTimeString() : ""}</span>
       </div>
       <p style={{ color: "#9ba79c", fontSize: 11, lineHeight: 1.6 }}>Метки построены по предварительной интерпретации Protobuf: поля 2 и 3 считаются широтой и долготой. Это экспериментальный декодер, не подтверждённая схема FR24.</p>
-      <AircraftMap aircraft={aircraft} onSelectAircraft={setSelectedAircraft} onBoundsChange={setViewportBounds} />
+      <AircraftMap aircraft={aircraft} onSelectAircraft={setSelectedAircraft} onBoundsChange={(bounds) => { viewportBoundsRef.current = bounds; setViewportBounds(bounds); }} />
       {selectedAircraft && <div style={{ background: "#080c0a", border: "1px solid #c9ff55", borderRadius: 8, padding: 14, marginTop: 12 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
           <strong style={{ color: "#c9ff55" }}>ИНФОРМАЦИЯ О РЕЙСЕ</strong>
