@@ -197,6 +197,15 @@ export default function Radar({ onBack }) {
   const requestInFlightRef = useRef(false);
   const aircraft = result?.response?.decoded?.aircraft || [];
 
+  useEffect(() => {
+    if (!selectedAircraft) return;
+    const latest = aircraft.find((item, index) =>
+      String(item.id ?? item.callsign ?? `${item.latitude}:${item.longitude}:${index}`) ===
+      String(selectedAircraft.id ?? selectedAircraft.callsign ?? `${selectedAircraft.latitude}:${selectedAircraft.longitude}`)
+    );
+    if (latest) setSelectedAircraft(latest);
+  }, [aircraft, selectedAircraft]);
+
   async function send({ silent = false } = {}) {
     if (requestInFlightRef.current) return;
     requestInFlightRef.current = true;
