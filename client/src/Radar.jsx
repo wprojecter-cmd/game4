@@ -9,6 +9,8 @@ const DEFAULT_REQUEST_HEX = "00000000410a140d9a995f421585eb5e421d1f85164225295c1
 function AircraftMap({ aircraft }) {
   const host = useRef(null);
   const viewerRef = useRef(null);
+  const entitiesRef = useRef(new Map());
+  const firstFrameRef = useRef(true);
 
   useEffect(() => {
     if (!host.current) return;
@@ -20,8 +22,6 @@ function AircraftMap({ aircraft }) {
       baseLayer: false
     });
     viewerRef.current = viewer;
-    // Use the same public Vite environment variable as the main game.
-    // The token stays in the frontend environment configuration, not in source code.
     Cesium.Ion.defaultAccessToken = import.meta.env.VITE_CESIUM_ION_TOKEN || "";
 
     const addFallbackMap = () => {
@@ -42,17 +42,13 @@ function AircraftMap({ aircraft }) {
         console.error("Radar Cesium Ion imagery failed; using fallback map:", error);
         addFallbackMap();
       });
-
       Cesium.createWorldTerrainAsync({
         requestWaterMask: true,
         requestVertexNormals: true
       }).then((terrain) => {
         if (!viewer.isDestroyed()) viewer.terrainProvider = terrain;
-      }).catch((error) => {
-        console.error("Radar Cesium terrain failed:", error);
-      });
+      }).catch((error) => console.error("Radar Cesium terrain failed:", error));
     } else {
-      console.warn("VITE_CESIUM_ION_TOKEN is not configured; radar uses fallback map.");
       addFallbackMap();
     }
 
@@ -63,7 +59,26 @@ function AircraftMap({ aircraft }) {
     viewer.scene.screenSpaceCameraController.enableTilt = false;
     viewer.scene.screenSpaceCameraController.enableLook = false;
     viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(55, 42, 18000000) });
+
+    // Advance each marker along a short, smooth ECEF interpolation on every rendered frame.
+    const removePreRender = viewer.scene.preRender.addEventListener(() => {
+      const now = performance.now();
+      for (const entry of entitiesRef.current.values()) {
+        if (!entry.moving) continue;
+        const t = Math.min(1, Math.max(0, (now - entry.startedAt) / entry.duration));
+        const eased = t * t * (3 - 2 * t);
+        const position = Cesium.Cartesian3.lerp(entry.from, entry.to, eased, new Cesium.Cartesian3());
+        entry.entity.position = position;
+        if (t >= 1) {
+          entry.entity.position = entry.to;
+          entry.moving = false;
+        }
+      }
+    });
+
     return () => {
+      removePreRender();
+      entitiesRef.current.clear();
       if (!viewer.isDestroyed()) viewer.destroy();
       viewerRef.current = null;
     };
@@ -72,38 +87,82 @@ function AircraftMap({ aircraft }) {
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer || viewer.isDestroyed()) return;
-    viewer.entities.removeAll();
-    for (const item of aircraft) {
+    const seen = new Set();
+    const now = performance.now();
+    const moveDuration = 4800;
+
+    for (let index = 0; index < aircraft.length; index += 1) {
+      const item = aircraft[index];
+      if (!Number.isFinite(item.latitude) || !Number.isFinite(item.longitude)) continue;
+      const key = String(item.id ?? item.callsign ?? `${item.latitude}:${item.longitude}:${index}`);
+      seen.add(key);
+      const target = Cesium.Cartesian3.fromDegrees(item.longitude, item.latitude);
       const callsign = item.callsign || (item.id ? "ID " + item.id : "Aircraft");
-      viewer.entities.add({
-        position: Cesium.Cartesian3.fromDegrees(item.longitude, item.latitude),
-        point: {
-          pixelSize: 9,
-          color: Cesium.Color.fromCssColorString("#c9ff55"),
-          outlineColor: Cesium.Color.fromCssColorString("#101715"),
-          outlineWidth: 2,
-          disableDepthTestDistance: Number.POSITIVE_INFINITY
-        },
-        label: {
-          text: callsign,
-          font: "11px sans-serif",
-          fillColor: Cesium.Color.WHITE,
-          outlineColor: Cesium.Color.BLACK,
-          outlineWidth: 3,
-          style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-          pixelOffset: new Cesium.Cartesian2(0, -15),
-          distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 900000)
-        },
-        description: [
-          "Позывной: " + callsign,
-          "Координаты: " + item.latitude.toFixed(5) + ", " + item.longitude.toFixed(5),
-          item.heading == null ? "" : "Курс (поле 4): " + item.heading,
-          item.altitudeRaw == null ? "" : "Высота (поле 5, единицы не подтверждены): " + item.altitudeRaw,
-          item.speedRaw == null ? "" : "Скорость (поле 6, единицы не подтверждены): " + item.speedRaw
-        ].filter(Boolean).join("<br/>")
-      });
+      let entry = entitiesRef.current.get(key);
+
+      if (!entry) {
+        const entity = viewer.entities.add({
+          id: "aircraft-" + key,
+          position: target,
+          point: {
+            pixelSize: 9,
+            color: Cesium.Color.fromCssColorString("#c9ff55"),
+            outlineColor: Cesium.Color.fromCssColorString("#101715"),
+            outlineWidth: 2,
+            disableDepthTestDistance: Number.POSITIVE_INFINITY
+          },
+          label: {
+            text: callsign,
+            font: "11px sans-serif",
+            fillColor: Cesium.Color.WHITE,
+            outlineColor: Cesium.Color.BLACK,
+            outlineWidth: 3,
+            style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+            pixelOffset: new Cesium.Cartesian2(0, -15),
+            distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 900000)
+          },
+          description: ""
+        });
+        entry = { entity, from: target, to: target, startedAt: now, duration: moveDuration, moving: false };
+        entitiesRef.current.set(key, entry);
+      } else {
+        const current = entry.moving
+          ? Cesium.Cartesian3.lerp(entry.from, entry.to,
+              Math.min(1, Math.max(0, (now - entry.startedAt) / entry.duration)),
+              new Cesium.Cartesian3())
+          : entry.to;
+        const distance = Cesium.Cartesian3.distance(current, target);
+        if (distance > 1) {
+          entry.from = current;
+          entry.to = target;
+          entry.startedAt = now;
+          entry.duration = moveDuration;
+          entry.moving = true;
+        }
+        entry.entity.label.text = callsign;
+      }
+
+      entry.entity.description = [
+        "Позывной: " + callsign,
+        "Координаты: " + item.latitude.toFixed(5) + ", " + item.longitude.toFixed(5),
+        item.heading == null ? "" : "Курс (поле 4): " + item.heading,
+        item.altitudeRaw == null ? "" : "Высота (поле 5, единицы не подтверждены): " + item.altitudeRaw,
+        item.speedRaw == null ? "" : "Скорость (поле 6, единицы не подтверждены): " + item.speedRaw
+      ].filter(Boolean).join("<br/>");
     }
-    if (aircraft.length) viewer.zoomTo(viewer.entities);
+
+    // Keep missing aircraft briefly; a single incomplete response should not make the map flicker.
+    for (const [key, entry] of entitiesRef.current.entries()) {
+      if (!seen.has(key)) {
+        viewer.entities.remove(entry.entity);
+        entitiesRef.current.delete(key);
+      }
+    }
+
+    if (firstFrameRef.current && aircraft.length) {
+      firstFrameRef.current = false;
+      viewer.zoomTo(viewer.entities).catch(() => {});
+    }
   }, [aircraft]);
 
   return <div ref={host} style={{ width: "100%", height: 470, marginTop: 12, borderRadius: 8, overflow: "hidden", border: "1px solid #475747" }} />;
@@ -114,10 +173,13 @@ export default function Radar({ onBack }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
+  const [liveEnabled, setLiveEnabled] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState(null);
+  const sendRef = useRef(null);
   const aircraft = result?.response?.decoded?.aircraft || [];
 
-  async function send() {
-    setBusy(true); setError(""); setResult(null);
+  async function send({ silent = false } = {}) {
+    if (!silent) { setBusy(true); setError(""); }
     try {
       const token = localStorage.getItem(TOKEN_KEY);
       const response = await fetch(API + "/api/radar/livefeed-probe", {
@@ -141,9 +203,22 @@ export default function Radar({ onBack }) {
         throw new Error(data.message || data.detail || "Ошибка запроса");
       }
       setResult(data);
-    } catch (e) { setError(e.message || "Не удалось отправить запрос"); }
-    finally { setBusy(false); }
+      setLastUpdatedAt(new Date());
+      if (silent && !data.upstreamOk) setError("Последнее автоматическое обновление не удалось; сохраняем предыдущие метки.");
+    } catch (e) {
+      if (!silent) setError(e.message || "Не удалось отправить запрос");
+      else setError("Ошибка автоматического обновления: " + (e.message || "неизвестная ошибка"));
+    } finally { if (!silent) setBusy(false); }
   }
+
+  sendRef.current = send;
+  useEffect(() => {
+    if (!liveEnabled) return undefined;
+    const timer = window.setInterval(() => {
+      if (!busy && sendRef.current) sendRef.current({ silent: true });
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [liveEnabled, busy]);
 
   const panel = { background: "#101715", border: "1px solid #354238", borderRadius: 9, padding: 18, marginTop: 14 };
   const mono = { fontFamily: "'DM Mono',monospace", fontSize: 11, lineHeight: 1.7, color: "#d4dfd2", overflowWrap: "anywhere", whiteSpace: "pre-wrap" };
@@ -170,14 +245,14 @@ export default function Radar({ onBack }) {
         placeholder="Вставь сюда gRPC-Web payload в HEX"
       />
       <div style={{ color: "#9ba79c", fontSize: 11, marginTop: 7 }}>Длина: {payloadHex.trim().length} hex-символов · {Number.isInteger(payloadBytes) ? payloadBytes : "—"} байт</div>
-      <button disabled={busy || !payloadHex.trim()} onClick={send} style={{ background: "#c9ff55", color: "#11170a", border: 0, borderRadius: 6, padding: "12px 18px", marginTop: 14, fontWeight: 800, cursor: busy ? "wait" : "pointer", opacity: busy || !payloadHex.trim() ? .6 : 1 }}>{busy ? "ОТПРАВКА..." : "ОТПРАВИТЬ РЕАЛЬНЫЙ POST"}</button>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginTop: 14 }}><button disabled={busy || !payloadHex.trim()} onClick={() => send()} style={{ background: "#c9ff55", color: "#11170a", border: 0, borderRadius: 6, padding: "12px 18px", fontWeight: 800, cursor: busy ? "wait" : "pointer", opacity: busy || !payloadHex.trim() ? .6 : 1 }}>{busy ? "ОТПРАВКА..." : "ОТПРАВИТЬ POST СЕЙЧАС"}</button><button onClick={() => setLiveEnabled((value) => !value)} style={{ background: liveEnabled ? "#512d25" : "#202a22", color: liveEnabled ? "#ffd1b8" : "#c9ff55", border: "1px solid #475747", borderRadius: 6, padding: "12px 18px", fontWeight: 800, cursor: "pointer" }}>{liveEnabled ? "■ ОСТАНОВИТЬ LIVE" : "▶ ВКЛЮЧИТЬ LIVE · 5 СЕК"}</button></div><p style={{ color: "#9ba79c", fontSize: 11, marginTop: 8 }}>Автообновление отправляет новый запрос каждые 5 секунд, пока включён LIVE. Запросы не накладываются друг на друга.</p>
       <p style={{ color: "#9ba79c", fontSize: 11, lineHeight: 1.6 }}>На сервер передаётся именно HEX из этого поля. Backend проверяет формат gRPC-Web frame и Protobuf перед отправкой. Bearer берётся из FR24_LIVEFEED_BEARER в Environment backend Render; если переменная не задана, используется fictional_token. Значение токена не показывается в интерфейсе. Не добавляйте реальные cookies или данные сессии.</p>
       {error && <div style={{ color: "#ffaaaa", background: "#351b1b", padding: 12, borderRadius: 6, fontSize: 12 }}>{error}</div>}
     </section>
     {result && aircraft.length > 0 && <section style={panel}>
       <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
         <strong>LIVEFEED MAP</strong>
-        <span style={{ color: "#c9ff55", font: "12px 'DM Mono',monospace" }}>{aircraft.length} объектов</span>
+        <span style={{ color: liveEnabled ? "#c9ff55" : "#9ba79c", font: "12px 'DM Mono',monospace" }}>{liveEnabled ? "● LIVE" : "○ PAUSED"} · {aircraft.length} объектов{lastUpdatedAt ? " · " + lastUpdatedAt.toLocaleTimeString() : ""}</span>
       </div>
       <p style={{ color: "#9ba79c", fontSize: 11, lineHeight: 1.6 }}>Метки построены по предварительной интерпретации Protobuf: поля 2 и 3 считаются широтой и долготой. Это экспериментальный декодер, не подтверждённая схема FR24.</p>
       <AircraftMap aircraft={aircraft} />
