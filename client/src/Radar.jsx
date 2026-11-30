@@ -411,21 +411,27 @@ export default function Radar({ onBack }) {
         <div style={{ fontSize: 20, fontWeight: 800, marginTop: 10 }}>{selectedAircraft.callsign || "Позывной неизвестен"}</div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(145px,1fr))", gap: 10, marginTop: 12 }}>
           {[
+            ["Номер рейса", selectedAircraft.flightNumber],
+            ["Вылет · аэропорт IATA", selectedAircraft.origin],
+            ["Прилёт · аэропорт IATA", selectedAircraft.destination],
+            ["Альтернативный аэропорт", selectedAircraft.divertedTo],
+            ["Регистрация", selectedAircraft.registration],
+            ["Тип самолёта", selectedAircraft.aircraftType],
+            ["Ожидаемое прибытие", selectedAircraft.estimatedArrival ? new Date(selectedAircraft.estimatedArrival * 1000).toLocaleString() : null],
             ["ID объекта", selectedAircraft.id],
             ["Широта", Number.isFinite(selectedAircraft.latitude) ? selectedAircraft.latitude.toFixed(5) + "°" : null],
             ["Долгота", Number.isFinite(selectedAircraft.longitude) ? selectedAircraft.longitude.toFixed(5) + "°" : null],
-            ["Курс · поле 4", selectedAircraft.heading],
-            ["Высота · поле 5", selectedAircraft.altitudeRaw],
-            ["Скорость · поле 6", selectedAircraft.speedRaw],
-            ["Доп. поле 7", selectedAircraft.field7],
-            ["Последнее обновление · поле 9", selectedAircraft.lastUpdate],
-            ["Время · поле 15", selectedAircraft.timestampMs == null ? null : new Date(selectedAircraft.timestampMs).toLocaleString()]
+            ["Курс", selectedAircraft.heading],
+            ["Высота · сырое значение", selectedAircraft.altitudeRaw],
+            ["Скорость · сырое значение", selectedAircraft.speedRaw],
+            ["Последнее обновление", selectedAircraft.lastUpdate],
+            ["Время", selectedAircraft.timestampMs == null ? null : new Date(selectedAircraft.timestampMs).toLocaleString()]
           ].filter(([, value]) => value !== null && value !== undefined && value !== "").map(([label, value]) => <div key={label} style={{ background: "#101715", borderRadius: 5, padding: 9 }}>
             <div style={{ color: "#9ba79c", fontSize: 10 }}>{label}</div>
             <div style={{ color: "#edf3eb", font: "12px 'DM Mono',monospace", marginTop: 4, overflowWrap: "anywhere" }}>{String(value)}</div>
           </div>)}
         </div>
-        <p style={{ color: "#9ba79c", fontSize: 10, lineHeight: 1.5, marginBottom: 0 }}>Показываются только данные, найденные в текущем ответе. Единицы измерения и семантика полей 4–9/15 пока экспериментальные и не подтверждены официальной схемой FR24.</p>
+        <p style={{ color: "#9ba79c", fontSize: 10, lineHeight: 1.5, marginBottom: 0 }}>Маршрут и сведения о самолёте берутся из extra_info LiveFeed. Если аэропорты не указаны, FR24 не прислал их для этого рейса в текущем ответе. Единицы измерения высоты и скорости отображаются как сырые значения.</p>
       </div>}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(190px,1fr))", gap: 8, marginTop: 12 }}>
         {aircraft.slice(0, 12).map((item, index) => <div key={String(item.id || index)} style={{ background: "#080c0a", border: "1px solid #354238", borderRadius: 6, padding: 10, fontSize: 11 }}>
