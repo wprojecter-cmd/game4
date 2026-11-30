@@ -170,6 +170,42 @@ function decodeProtobufMessage(buffer, depth = 0) {
 }
 
 
+
+function extractObservedAircraft(decodedMessages) {
+  const aircraft = [];
+  for (const message of decodedMessages || []) {
+    if (!message?.valid || !Array.isArray(message.fields)) continue;
+    for (const record of message.fields) {
+      if (record.fieldNumber !== 1 || record.wireType !== 2 || !Array.isArray(record.nestedFields)) continue;
+      const fields = record.nestedFields;
+      const get = (number) => fields.find((field) => field.fieldNumber === number);
+      const latitude = Number(get(2)?.value);
+      const longitude = Number(get(3)?.value);
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
+          latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) continue;
+      const numeric = (number) => {
+        const value = get(number)?.value;
+        if (value === undefined || value === null) return null;
+        const parsed = Number(value);
+        return Number.isFinite(parsed) ? parsed : null;
+      };
+      aircraft.push({
+        id: get(1)?.value ?? null,
+        latitude,
+        longitude,
+        heading: numeric(4),
+        altitudeRaw: numeric(5),
+        speedRaw: numeric(6),
+        field7: numeric(7),
+        lastUpdate: numeric(9),
+        callsign: get(11)?.text || null,
+        timestampMs: numeric(15)
+      });
+    }
+  }
+  return aircraft;
+}
+
 function decodeObservedResponseShape(payload) {
   try {
     const root = [];
@@ -347,7 +383,13 @@ function decodeGrpcWebResponse(responseBytes, responseHeaders) {
       : hasDecodedData
         ? "decoded-generic-payload"
         : "grpc-ok-no-application-data";
-  result.note = "Protobuf разобран по wire format без схемы FR24. Номера и значения полей показаны структурно; названия полей, типы самолётов и координаты нельзя достоверно определить без официальной схемы LiveFeed.";
+  result.aircraft = extractObservedAircraft(result.protobufMessages);
+  result.aircraftExtraction = {
+    recordCount: result.aircraft.length,
+    coordinateFields: "Предварительная интерпретация: field 2 = latitude, field 3 = longitude",
+    schemaVerified: false
+  };
+  result.note = "Protobuf разобран по wire format без официальной схемы FR24. Список aircraft — экспериментальная интерпретация записей field 1; координаты предварительно читаются из float32 полей 2 и 3 и требуют проверки.";
   return result;
 }
 
