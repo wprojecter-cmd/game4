@@ -351,18 +351,20 @@ function decodeGrpcWebResponse(responseBytes, responseHeaders) {
   return result;
 }
 
-router.post("/livefeed-probe", requireAuth, async (_req, res) => {
+router.post("/livefeed-probe", requireAuth, async (req, res) => {
   const bearer = process.env.FR24_LIVEFEED_BEARER || "fictional_token";
   const deviceId = process.env.FR24_DEVICE_ID || "web-00000000-0000-4000-8000-000000000000";
   const platform = process.env.FR24_PLATFORM || "web-radar-lab";
+  const requestHex = typeof req.body?.payloadHex === "string" ? req.body.payloadHex.trim() : REQUEST_HEX;
 
   const startedAt = Date.now();
   let requestBytes;
   let validation;
 
   try {
-    validation = validateGrpcWebProtobuf(REQUEST_HEX);
-    requestBytes = Buffer.from(REQUEST_HEX, "hex");
+    if (requestHex.length > 2 * 1024 * 1024) throw new Error("Payload превышает допустимый размер 1 MiB.");
+    validation = validateGrpcWebProtobuf(requestHex);
+    requestBytes = Buffer.from(requestHex, "hex");
   } catch (error) {
     return res.status(500).json({
       ok: false,
@@ -428,7 +430,7 @@ router.post("/livefeed-probe", requireAuth, async (_req, res) => {
       request: {
         contentType: "application/grpc-web+proto",
         byteLength: requestBytes.length,
-        hex: REQUEST_HEX,
+        hex: requestHex,
         authorization: "Bearer [REDACTED]",
         bearerConfigured: Boolean(process.env.FR24_LIVEFEED_BEARER?.trim()),
         deviceId,
