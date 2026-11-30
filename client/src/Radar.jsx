@@ -5,16 +5,36 @@ const API = import.meta.env.VITE_API_URL || "";
 const TOKEN_KEY = "my_subscribers_token";
 const DEFAULT_REQUEST_HEX = "00000000410a140d0000b442150000b4c21d000034c32500003443121d0a0b000102030405060708090a120c000102030405060708090a0b1803300138ac0240c07048005200";
 
+function encodeFloat32LE(value) {
+  const buffer = new ArrayBuffer(4);
+  new DataView(buffer).setFloat32(0, value, true);
+  return Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 
-function AircraftMap({ aircraft, onSelectAircraft }) {
+function buildViewportPayload(baseHex, bounds) {
+  const clean = baseHex.replace(/\\s+/g, "").toLowerCase();
+  const nestedStart = 14;
+  const nestedEnd = nestedStart + 40;
+  if (clean.length < nestedEnd || clean.slice(10, 14) !== "0a14") {
+    throw new Error("Структура исходного payload изменилась: не удалось найти блок границ камеры.");
+  }
+  const values = [bounds.north, bounds.south, bounds.west, bounds.east];
+  if (!values.every(Number.isFinite)) throw new Error("Не удалось вычислить границы видимой области.");
+  return clean.slice(0, nestedStart) + values.map(encodeFloat32LE).join("") + clean.slice(nestedEnd);
+}
+
+
+function AircraftMap({ aircraft, onSelectAircraft, onBoundsChange }) {
   const host = useRef(null);
   const viewerRef = useRef(null);
   const entitiesRef = useRef(new Map());
   const firstFrameRef = useRef(true);
   const aircraftRef = useRef(aircraft);
   const onSelectRef = useRef(onSelectAircraft);
+  const onBoundsRef = useRef(onBoundsChange);
   aircraftRef.current = aircraft;
   onSelectRef.current = onSelectAircraft;
+  onBoundsRef.current = onBoundsChange;
 
   useEffect(() => {
     if (!host.current) return;
@@ -64,6 +84,31 @@ function AircraftMap({ aircraft, onSelectAircraft }) {
     viewer.scene.screenSpaceCameraController.enableLook = false;
     viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(55, 42, 18000000) });
 
+    const publishCameraBounds = () => {
+      if (viewer.isDestroyed()) return;
+      const rectangle = viewer.camera.computeViewRectangle(viewer.scene.globe.ellipsoid);
+      if (!rectangle) return;
+      const west = Cesium.Math.toDegrees(rectangle.west);
+      const east = Cesium.Math.toDegrees(rectangle.east);
+      const south = Cesium.Math.toDegrees(rectangle.south);
+      const north = Cesium.Math.toDegrees(rectangle.north);
+      const crossesDateLine = west > east;
+      const camera = viewer.camera.positionCartographic;
+      onBoundsRef.current?.({
+        north: Math.min(90, north),
+        south: Math.max(-90, south),
+        west: crossesDateLine ? -180 : Math.max(-180, west),
+        east: crossesDateLine ? 180 : Math.min(180, east),
+        center: camera ? {
+          latitude: Cesium.Math.toDegrees(camera.latitude),
+          longitude: Cesium.Math.toDegrees(camera.longitude),
+          height: camera.height
+        } : null
+      });
+    };
+    const removeCameraMoveEnd = viewer.camera.moveEnd.addEventListener(publishCameraBounds);
+    publishCameraBounds();
+
     const clickHandler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
     clickHandler.setInputAction((movement) => {
       const picked = viewer.scene.pick(movement.position);
@@ -94,6 +139,7 @@ function AircraftMap({ aircraft, onSelectAircraft }) {
 
     return () => {
       clickHandler.destroy();
+      removeCameraMoveEnd();
       removePreRender();
       entitiesRef.current.clear();
       if (!viewer.isDestroyed()) viewer.destroy();
@@ -193,6 +239,7 @@ export default function Radar({ onBack }) {
   const [liveEnabled, setLiveEnabled] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState(null);
   const [selectedAircraft, setSelectedAircraft] = useState(null);
+  const [viewportBounds, setViewportBounds] = useState(null);
   const sendRef = useRef(null);
   const requestInFlightRef = useRef(false);
   const aircraft = result?.response?.decoded?.aircraft || [];
@@ -212,10 +259,11 @@ export default function Radar({ onBack }) {
     if (!silent) { setBusy(true); setError(""); }
     try {
       const token = localStorage.getItem(TOKEN_KEY);
+      const effectivePayload = viewportBounds ? buildViewportPayload(payloadHex, viewportBounds) : payloadHex.trim();
       const response = await fetch(API + "/api/radar/livefeed-probe", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
-        body: JSON.stringify({ payloadHex: payloadHex.trim() })
+        body: JSON.stringify({ payloadHex: effectivePayload })
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -277,18 +325,19 @@ export default function Radar({ onBack }) {
         style={{ ...mono, display: "block", boxSizing: "border-box", width: "100%", minHeight: 125, marginTop: 8, padding: 12, color: "#d4dfd2", background: "#080c0a", border: "1px solid #475747", borderRadius: 6, resize: "vertical" }}
         placeholder="Вставь сюда gRPC-Web payload в HEX"
       />
-      <div style={{ color: "#9ba79c", fontSize: 11, marginTop: 7 }}>Длина: {payloadHex.trim().length} hex-символов · {Number.isInteger(payloadBytes) ? payloadBytes : "—"} байт</div>
+      <div style={{ color: "#9ba79c", fontSize: 11, marginTop: 7 }}>Шаблон: {payloadHex.trim().length} hex-символов · {Number.isInteger(payloadBytes) ? payloadBytes : "—"} байт. Перед отправкой координаты автоматически заменяются границами текущего экрана.</div>
+      {viewportBounds && <div style={{ color: "#c9ff55", fontSize: 11, marginTop: 7 }}>Границы экрана N/S/W/E: {viewportBounds.north.toFixed(3)} / {viewportBounds.south.toFixed(3)} / {viewportBounds.west.toFixed(3)} / {viewportBounds.east.toFixed(3)}</div>}
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginTop: 14 }}><button disabled={busy || !payloadHex.trim()} onClick={() => send()} style={{ background: "#c9ff55", color: "#11170a", border: 0, borderRadius: 6, padding: "12px 18px", fontWeight: 800, cursor: busy ? "wait" : "pointer", opacity: busy || !payloadHex.trim() ? .6 : 1 }}>{busy ? "ОТПРАВКА..." : "ОТПРАВИТЬ POST СЕЙЧАС"}</button><button onClick={() => { const next = !liveEnabled; setLiveEnabled(next); if (next) send(); }} style={{ background: liveEnabled ? "#512d25" : "#202a22", color: liveEnabled ? "#ffd1b8" : "#c9ff55", border: "1px solid #475747", borderRadius: 6, padding: "12px 18px", fontWeight: 800, cursor: "pointer" }}>{liveEnabled ? "■ ОСТАНОВИТЬ LIVE" : "▶ ВКЛЮЧИТЬ LIVE · 3 СЕК"}</button></div><p style={{ color: "#9ba79c", fontSize: 11, marginTop: 8 }}>Автообновление отправляет новый запрос каждые 3 секунды, пока включён LIVE. Запросы не накладываются друг на друга.</p>
       <p style={{ color: "#9ba79c", fontSize: 11, lineHeight: 1.6 }}>На сервер передаётся именно HEX из этого поля. Backend проверяет формат gRPC-Web frame и Protobuf перед отправкой. Bearer берётся из FR24_LIVEFEED_BEARER в Environment backend Render; если переменная не задана, используется fictional_token. Значение токена не показывается в интерфейсе. Не добавляйте реальные cookies или данные сессии.</p>
       {error && <div style={{ color: "#ffaaaa", background: "#351b1b", padding: 12, borderRadius: 6, fontSize: 12 }}>{error}</div>}
     </section>
-    {result && aircraft.length > 0 && <section style={panel}>
+    <section style={panel}>
       <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
         <strong>LIVEFEED MAP</strong>
         <span style={{ color: liveEnabled ? "#c9ff55" : "#9ba79c", font: "12px 'DM Mono',monospace" }}>{liveEnabled ? "● LIVE" : "○ PAUSED"} · {aircraft.length} объектов{lastUpdatedAt ? " · " + lastUpdatedAt.toLocaleTimeString() : ""}</span>
       </div>
       <p style={{ color: "#9ba79c", fontSize: 11, lineHeight: 1.6 }}>Метки построены по предварительной интерпретации Protobuf: поля 2 и 3 считаются широтой и долготой. Это экспериментальный декодер, не подтверждённая схема FR24.</p>
-      <AircraftMap aircraft={aircraft} onSelectAircraft={setSelectedAircraft} />
+      <AircraftMap aircraft={aircraft} onSelectAircraft={setSelectedAircraft} onBoundsChange={setViewportBounds} />
       {selectedAircraft && <div style={{ background: "#080c0a", border: "1px solid #c9ff55", borderRadius: 8, padding: 14, marginTop: 12 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
           <strong style={{ color: "#c9ff55" }}>ИНФОРМАЦИЯ О РЕЙСЕ</strong>
@@ -321,7 +370,7 @@ export default function Radar({ onBack }) {
         </div>)}
       </div>
       {aircraft.length > 12 && <p style={{ color: "#9ba79c", fontSize: 11 }}>Показаны первые 12 записей из {aircraft.length}; на карте отображаются все найденные объекты.</p>}
-    </section>}
+    </section>
     {result && <section style={panel}>
       <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}><strong>UPSTREAM RESPONSE</strong><span style={{ color: result.response.httpStatus >= 200 && result.response.httpStatus < 300 ? "#c9ff55" : "#ffbf69", font: "12px 'DM Mono',monospace" }}>HTTP {result.response.httpStatus} {result.response.httpStatusText} · {result.elapsedMs} ms</span></div>
       <p style={{ color: "#9ba79c", fontSize: 11 }}>Получено {result.response.byteLength} байт · {result.response.contentType || "content-type отсутствует"}</p>
