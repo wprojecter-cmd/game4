@@ -406,7 +406,7 @@ function decodeGrpcWebResponse(responseBytes, responseHeaders) {
     routeFields: "extra_info field 13; route field 3; from field 1; to field 2",
     schemaVerified: true
   };
-  result.note = "Protobuf разобран по wire format без официальной схемы FR24. Список aircraft — экспериментальная интерпретация записей field 1; координаты предварительно читаются из float32 полей 2 и 3 и требуют проверки.";
+  result.note = "Структура полей LiveFeed сопоставлена с опубликованной community-схемой FR24; extra_info.route.from/to извлекаются из вложенного сообщения. Это независимая реализация, не официальная спецификация FR24.";
   return result;
 }
 
