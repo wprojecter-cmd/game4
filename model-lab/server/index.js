@@ -440,6 +440,23 @@ function extractRenderHubCandidates(html, pageUrl) {
   return [...candidates].slice(0, 40);
 }
 
+function extractRenderHubDownloadIds(html) {
+  const source = decodePageValue(html);
+  const ids = new Set();
+  const patterns = [
+    /\\/dl\\/([a-f0-9]{8,64})/gi,
+    /(?:my-downloads|my_downloads)[^"'<>]{0,180}?[?&](?:add|item|item_id|id)=([a-f0-9]{8,64})/gi,
+    /(?:download_item|downloadItem|addToDownloads|add_to_downloads)\\s*\\(\\s*["']?([a-f0-9]{8,64})/gi,
+    /["'](?:itemId|item_id|modelId|model_id|productId|product_id|downloadId|download_id)["']\\s*:\\s*["']?([a-f0-9]{8,64})/gi,
+    /(?:data-item-id|data-model-id|data-product-id|data-download-id)=["']([a-f0-9]{8,64})["']/gi
+  ];
+  for (const pattern of patterns) {
+    let match;
+    while ((match = pattern.exec(source))) ids.add(match[1].toLowerCase());
+  }
+  return [...ids].slice(0, 10);
+}
+
 function inferAssetExtension(url, contentType, contentDisposition = "") {
   const dispositionName = contentDisposition.match(/filename\*?=(?:UTF-8''|["']?)([^;"']+)/i)?.[1] || "";
   for (const candidate of [path.extname(new URL(url).pathname), path.extname(dispositionName)]) {
@@ -490,6 +507,15 @@ async function importPublicAsset(sourceUrl, workDir, log) {
     const candidates = isRenderHub
       ? extractRenderHubCandidates(html, page.url || sourceUrl)
       : findModelLinks(html, page.url || sourceUrl);
+    if (isRenderHub) {
+      // RenderHub product pages may keep the file behind a download action rather
+      // than exposing a .glb/.zip URL. If the page embeds a concrete download ID,
+      // derive the documented /dl/<id> endpoint and try it like any other public URL.
+      // Do not call /my-downloads?add=...: that endpoint may mutate the user's account.
+      const downloadIds = extractRenderHubDownloadIds(html);
+      for (const id of downloadIds) candidates.unshift(new URL("/dl/" + id, page.url || sourceUrl).toString());
+      if (downloadIds.length) log("На странице найдены идентификаторы загрузки RenderHub: " + downloadIds.length + " · проверяем прямые download-ссылки…");
+    }
     if (!candidates.length) throw new Error(isRenderHub
       ? (loginGate
         ? "Страница RenderHub открыта, но доступная кнопка загрузки требует входа в аккаунт; публичная ссылка на файл в HTML не найдена. Скачай разрешённую модель вручную и загрузи её файлом."
@@ -516,7 +542,15 @@ async function importPublicAsset(sourceUrl, workDir, log) {
       } catch (error) { lastError = error; }
     }
     if (!downloaded) {
-      if (isRenderHub) throw new Error("Не удалось получить общедоступный файл RenderHub. Если кнопка Download Item требует авторизацию или подтверждение аккаунта, импорт без входа не сможет продолжить. Деталь: " + (lastError?.message || "ссылка недоступна"));
+      if (isRenderHub) {
+        const idsFound = extractRenderHubDownloadIds(html);
+        throw new Error("Страница RenderHub обработана, но файл не удалось получить автоматически. " +
+          (idsFound.length
+            ? "Найдена ссылка на загрузку /dl/, однако RenderHub вернул не файл — вероятно, требуется активная сессия аккаунта. "
+            : "В HTML не найден открытый URL файла или идентификатор загрузки; возможно, кнопка формируется динамически либо требует входа. ") +
+          "Сервер Model Lab не получает cookies браузера и не обходит авторизацию. Скачай модель в своём браузере и загрузи ZIP/GLB через форму ниже. Деталь: " +
+          (lastError?.message || "ссылка недоступна"));
+      }
       throw lastError || new Error("Не удалось загрузить файл модели.");
     }
     await saveAndPrepareAsset(downloaded.data, assetExt, workDir, title, log);
