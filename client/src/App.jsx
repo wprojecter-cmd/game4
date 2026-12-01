@@ -59,7 +59,7 @@ useEffect(()=>{
    const payloadHex=nearbyAircraftPayload(latitude,longitude,35);
    setAircraftRequestStatus("Запрос отправляется");
    log("info","Подготовлен запрос /radar",{latitude:Number(latitude.toFixed(5)),longitude:Number(longitude.toFixed(5)),radiusKm:35,payloadBytes:payloadHex.length/2});
-   const response=await api("/api/radar/livefeed-probe",{method:"POST",body:JSON.stringify({payloadHex})});
+   const response=await api("/api/radar/livefeed-probe",{method:"POST",headers:deviceHeaders(),body:JSON.stringify({payloadHex,deviceMode:true})});
    if(!alive)return;
    const decoded=response?.response?.decoded,rows=Array.isArray(decoded?.aircraft)?decoded.aircraft:[];
    const validRows=rows.filter(a=>Number.isFinite(Number(a.latitude))&&Number.isFinite(Number(a.longitude))&&Number(a.latitude)>=-90&&Number(a.latitude)<=90&&Number(a.longitude)>=-180&&Number(a.longitude)<=180);
