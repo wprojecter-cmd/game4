@@ -45,6 +45,8 @@ export default function App() {
   const [modelInfo, setModelInfo] = useState(null);
   const [models, setModels] = useState(MODELS);
   const [modelUrl, setModelUrl] = useState("");
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [selectedFile, setSelectedFile] = useState(null);
   const [importing, setImporting] = useState(false);
   const [terminalLines, setTerminalLines] = useState([
     { type: "system", text: "MODEL LAB IMPORT CONSOLE / READY" },
@@ -286,6 +288,42 @@ export default function App() {
     }
   }
 
+
+  async function uploadModel(event) {
+    event.preventDefault();
+    if (!selectedFile || uploadingFile) return;
+    setUploadingFile(true);
+    setError("");
+    addTerminalLine("$ model-import --file " + selectedFile.name, "command");
+    addTerminalLine("Отправляем файл в локальный импортёр…");
+    try {
+      const response = await fetch("/api/import/upload", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-File-Name": encodeURIComponent(selectedFile.name)
+        },
+        body: selectedFile
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload.model) throw new Error(payload.error || "Ошибка загрузки файла.");
+      const imported = payload.model;
+      setModels((current) => [...current.filter((m) => m.id !== imported.id), imported]);
+      setActive(imported.id);
+      setSelectedFile(null);
+      const picker = document.getElementById("model-file-picker");
+      if (picker) picker.value = "";
+      addTerminalLine("Модель добавлена в пространство: " + imported.name, "success");
+      setStatus("Файл импортирован · загружаем модель в сцену");
+    } catch (err) {
+      addTerminalLine("ОШИБКА: " + err.message, "error");
+      setError(err.message);
+      setStatus("Ошибка загрузки файла");
+    } finally {
+      setUploadingFile(false);
+    }
+  }
+
   function resetCamera() {
     const state = sceneRef.current;
     if (!state || !modelInfo) return;
@@ -317,6 +355,15 @@ export default function App() {
             </button>
           </form>
           <div className="import-hint">Универсальный поиск публичных GLB / GLTF / ZIP на страницах моделей. Сайты с авторизацией могут не поддерживаться.</div>
+          <div className="section-label upload-heading">ИЛИ ЗАГРУЗИТЬ С УСТРОЙСТВА</div>
+          <form className="import-form upload-form" onSubmit={uploadModel}>
+            <input id="model-file-picker" type="file" accept=".glb,.gltf,.zip,model/gltf-binary,model/gltf+json,application/zip"
+              onChange={(event) => setSelectedFile(event.target.files?.[0] || null)} disabled={uploadingFile} />
+            <button type="submit" disabled={uploadingFile || !selectedFile}>
+              {uploadingFile ? "ЗАГРУЗКА…" : "ЗАГРУЗИТЬ ФАЙЛ ↑"}
+            </button>
+          </form>
+          <div className="import-hint">GLB, GLTF или ZIP до 500 МБ. Для GLTF с текстурами и BIN-файлами упакуй все ресурсы в ZIP, сохранив структуру папок.</div>
           <div className="terminal">
             <div className="terminal-head"><span><i /> IMPORT TERMINAL</span><small>{importing ? "RUNNING" : "IDLE"}</small></div>
             <div className="terminal-body" ref={terminalRef} aria-live="polite">
