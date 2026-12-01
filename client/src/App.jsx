@@ -37,7 +37,7 @@ function createWindowShader(){return new Cesium.CustomShader({mode:Cesium.Custom
 function smoothWindowStep(a,b,x){const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t);}
 function Auth({onLogin}){const[mode,setMode]=useState("login"),[nickname,setNickname]=useState(""),[password,setPassword]=useState(""),[email,setEmail]=useState(""),[robloxUsername,setRoblox]=useState(""),[show,setShow]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");async function submit(e){e.preventDefault();setBusy(true);setError("");try{const d=await api("/api/auth/"+(mode==="login"?"login":"register"),{method:"POST",body:JSON.stringify({nickname,password,email,robloxUsername})});localStorage.setItem(TOKEN_KEY,d.token);onLogin(d.user);}catch(e){setError(e.message);}finally{setBusy(false);}}
 return <main className="auth-shell"><div className="auth-art"><div className="brand-mark">MS<span>✦</span></div><div className="art-copy"><p className="eyebrow">A WORLD MADE FOR YOU</p><h1>Твоя Москва.<br/><em>Твои правила.</em></h1><p>Исследуй настоящий город в 3D — от первого лица.</p></div><div className="art-coordinates">55°45' N&nbsp;&nbsp; 37°37' E <span>МОСКВА · 001</span></div></div><section className="auth-panel"><div className="mobile-brand">MY SUBSCRIBERS <span>VERSION I</span></div><div className="auth-card"><p className="eyebrow">MY SUBSCRIBERS / ACCOUNT</p><h2>{mode==="login"?"С возвращением":"Создать аккаунт"}</h2><p className="muted">{mode==="login"?"Войди, чтобы продолжить путешествие.":"Зарегистрируйся и отправляйся исследовать Москву."}</p><form onSubmit={submit}><label>НИКНЕЙМ<input value={nickname} onChange={e=>setNickname(e.target.value)} placeholder="Твой никнейм" autoComplete="username" required minLength={3}/></label><label>ПАРОЛЬ<div className="password-wrap"><input type={show?"text":"password"} value={password} onChange={e=>setPassword(e.target.value)} placeholder="Минимум 8 символов" autoComplete={mode==="login"?"current-password":"new-password"} required minLength={8}/><button type="button" className="icon-btn" onClick={()=>setShow(!show)}>{show?<EyeOff size={17}/>:<Eye size={17}/>}</button></div></label>{mode==="register"&&<><label>EMAIL <span className="optional">НЕОБЯЗАТЕЛЬНО</span><input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="name@example.com"/></label><label>ROBLOX USERNAME <span className="optional">НЕОБЯЗАТЕЛЬНО</span><input value={robloxUsername} onChange={e=>setRoblox(e.target.value)} placeholder="Твой Roblox никнейм"/></label></>}{error&&<div className="error-msg">{error}</div>}<button className="primary-btn" disabled={busy}>{busy?<LoaderCircle className="spin" size={18}/>:mode==="login"?"ВОЙТИ В ИГРУ":"СОЗДАТЬ АККАУНТ"}<ChevronRight size={18}/></button></form><p className="switch-auth">{mode==="login"?"Ещё нет аккаунта?":"Уже зарегистрирован?"} <button onClick={()=>{setMode(mode==="login"?"register":"login");setError("");}}>{mode==="login"?"Регистрация":"Войти"}</button></p><p className="fine-print">Продолжая, ты соглашаешься с правилами использования проекта.</p></div></section></main>}
-function Game({user,onLogout,onUserUpdate,onOpenRadar}){const[deviceEnabled,setDeviceEnabled]=useState(false),[airplaneMode,setAirplaneMode]=useState(false),[nearbyFlights,setNearbyFlights]=useState([]),[aircraftLogs,setAircraftLogs]=useState([]),[aircraftRequestStatus,setAircraftRequestStatus]=useState("Ожидание"),[activationCode,setActivationCode]=useState(""),[activationBusy,setActivationBusy]=useState(false),[activationError,setActivationError]=useState(""),[activationMessage,setActivationMessage]=useState("");const host=useRef(null),viewer=useRef(null),keys=useRef({}),droneFlight=useRef(null),metroExit=useRef(null),[insideTrain,setInsideTrain]=useState(false),[flightMode,setFlightMode]=useState("firstPerson"),[droneCameraMode,setDroneCameraMode]=useState("orbit"),[selected,setSelected]=useState(null),[inGame,setInGame]=useState(false),[loading,setLoading]=useState(false),[message,setMessage]=useState("Выбери точку появления на карте"),[settings,setSettings]=useState(false),[email,setEmail]=useState(user.email||""),[roblox,setRoblox]=useState(user.robloxUsername||""),[avatar,setAvatar]=useState(null),[saving,setSaving]=useState(false),[error,setError]=useState(""),[autoTime,setAutoTime]=useState(true),[dayHour,setDayHour]=useState(()=>{const d=new Date();return d.getUTCHours()+d.getUTCMinutes()/60;});
+function Game({user,onLogout,onUserUpdate,onOpenRadar}){const[deviceEnabled,setDeviceEnabled]=useState(false),[airplaneMode,setAirplaneMode]=useState(false),[nearbyFlights,setNearbyFlights]=useState([]),[aircraftLogs,setAircraftLogs]=useState([]),[aircraftRequestStatus,setAircraftRequestStatus]=useState("Ожидание"),[activationCode,setActivationCode]=useState(""),[activationBusy,setActivationBusy]=useState(false),[activationError,setActivationError]=useState(""),[activationMessage,setActivationMessage]=useState("");const host=useRef(null),viewer=useRef(null),aircraftModels=useRef(new Map()),keys=useRef({}),droneFlight=useRef(null),metroExit=useRef(null),[insideTrain,setInsideTrain]=useState(false),[flightMode,setFlightMode]=useState("firstPerson"),[droneCameraMode,setDroneCameraMode]=useState("orbit"),[selected,setSelected]=useState(null),[inGame,setInGame]=useState(false),[loading,setLoading]=useState(false),[message,setMessage]=useState("Выбери точку появления на карте"),[settings,setSettings]=useState(false),[email,setEmail]=useState(user.email||""),[roblox,setRoblox]=useState(user.robloxUsername||""),[avatar,setAvatar]=useState(null),[saving,setSaving]=useState(false),[error,setError]=useState(""),[autoTime,setAutoTime]=useState(true),[dayHour,setDayHour]=useState(()=>{const d=new Date();return d.getUTCHours()+d.getUTCMinutes()/60;});
 useEffect(()=>{if(!user.robloxUsername)return;let alive=true;api("/api/roblox/resolve/"+encodeURIComponent(user.robloxUsername)).then(d=>{if(alive)setAvatar(d.thumbnail);}).catch(()=>{});return()=>{alive=false;};},[user.robloxUsername]);
 useEffect(()=>{let alive=true;api("/api/device-activation/status",{headers:deviceHeaders()}).then(d=>{if(alive)setDeviceEnabled(Boolean(d.enabled));}).catch(()=>{if(alive)setDeviceEnabled(false);});return()=>{alive=false;};},[user.id]);
 async function activateDevice(e){e.preventDefault();setActivationBusy(true);setActivationError("");setActivationMessage("");try{const credentials=getDeviceCredentials();const d=await api("/api/device-activation/claim",{method:"POST",body:JSON.stringify({...credentials,code:activationCode.trim().toUpperCase()})});setDeviceEnabled(Boolean(d.enabled));setActivationCode("");setActivationMessage("Это устройство успешно активировано. Кнопка режима самолётов появится после загрузки игрового модуля.");}catch(error){setActivationError(error.message);}finally{setActivationBusy(false);}}
@@ -73,6 +73,79 @@ useEffect(()=>{
  };
  poll();const timer=setInterval(poll,15000);return()=>{alive=false;clearInterval(timer);};
 },[airplaneMode,deviceEnabled,inGame]);
+
+useEffect(()=>{
+ const v=viewer.current;
+ if(!airplaneMode||!deviceEnabled||!v||v.isDestroyed())return;
+ let disposed=false;
+ const models=aircraftModels.current;
+ const now=()=>Date.now();
+ const log=(level,message,details={})=>setAircraftLogs(prev=>[{id:Date.now()+Math.random(),time:new Date().toLocaleTimeString(),level,message,details},...prev].slice(0,40));
+ const modelUrl=(import.meta.env.VITE_API_URL||"").replace(/\/$/,"")+"/models/airbus_a320_s7_airlines.glb";
+ const toHeading=(degrees)=>Cesium.Math.toRadians(Number.isFinite(degrees)?degrees:0);
+ const buildMatrix=(flight,lon,lat,height,heading)=>{
+  const position=Cesium.Cartesian3.fromDegrees(lon,lat,height);
+  const hpr=new Cesium.HeadingPitchRoll(toHeading(heading),0,0);
+  return Cesium.Transforms.headingPitchRollToFixedFrame(position,hpr);
+ };
+ const updateFlight=(flight)=>{
+  const id=String(flight.id??flight.callsign??"");
+  if(!id)return;
+  const altitudeFeet=Number(flight.altitudeRaw);
+  if(!Number.isFinite(altitudeFeet)||altitudeFeet<0)return;
+  const altitudeMeters=altitudeFeet*0.3048;
+  const carto=Cesium.Cartographic.fromDegrees(Number(flight.longitude),Number(flight.latitude));
+  const ground=v.scene.globe.getHeight(carto)??0;
+  const agl=altitudeMeters-ground;
+  if(agl>609.6)return;
+  const speedRaw=Number(flight.speedRaw);
+  const speedKnots=Number.isFinite(speedRaw)?speedRaw:null;
+  const landed=agl<30&&speedKnots!==null&&speedKnots<45;
+  const previous=models.get(id);
+  const target={longitude:Number(flight.longitude),latitude:Number(flight.latitude),height:Math.max(ground+2,altitudeMeters),heading:Number(flight.heading)||0,agl,speedKnots,flight,landed,lastSeen:now(),removeAt:null};
+  if(previous){
+   previous.from={longitude:previous.current.longitude,latitude:previous.current.latitude,height:previous.current.height,heading:previous.current.heading};
+   previous.target=target;previous.started=now();previous.duration=12000;previous.lastSeen=now();
+   if(landed){previous.landedAt=previous.landedAt||now();previous.removeAt=previous.landedAt+5*60*1000;}
+   else{previous.landedAt=null;previous.removeAt=null;}
+   return;
+  }
+  const entry={id,from:target,target,current:{longitude:target.longitude,latitude:target.latitude,height:target.height,heading:target.heading},started:now(),duration:12000,lastSeen:now(),landedAt:landed?now():null,removeAt:landed?now()+5*60*1000:null,model:null,loading:true};
+  models.set(id,entry);
+  Cesium.Model.fromGltfAsync({url:modelUrl,modelMatrix:buildMatrix(target,target.longitude,target.latitude,target.height,target.heading),scale:1,minimumPixelSize:48,maximumScale:500,allowPicking:true}).then(model=>{
+   if(disposed||v.isDestroyed()||!models.has(id)){model.destroy();return;}
+   entry.model=model;entry.loading=false;model.id={type:"tracked-aircraft",aircraftId:id,flightNumber:flight.flightNumber||flight.callsign||id};v.scene.primitives.add(model);
+   log("success","3D-модель самолёта загружена",{aircraftId:id,flight:flight.flightNumber||flight.callsign||null,aglFeet:Math.round(agl/0.3048)});
+  }).catch(error=>{entry.loading=false;entry.loadError=error.message;log("error","Не удалось загрузить GLB самолёта",{aircraftId:id,message:error.message,url:modelUrl});});
+ };
+ const tick=()=>{
+  if(disposed||v.isDestroyed())return;
+  const time=now();
+  for(const [id,entry] of models){
+   if(entry.removeAt&&time>=entry.removeAt){if(entry.model)v.scene.primitives.remove(entry.model);models.delete(id);log("info","Модель приземлившегося самолёта удалена после хранения",{aircraftId:id});continue;}
+   if(!entry.model)continue;
+   const t=Math.max(0,Math.min(1,(time-entry.started)/Math.max(1,entry.duration)));
+   const eased=t*t*(3-2*t);
+   const lerp=(a,b)=>a+(b-a)*eased;
+   const from=entry.from,target=entry.target;
+   entry.current={longitude:lerp(from.longitude,target.longitude),latitude:lerp(from.latitude,target.latitude),height:lerp(from.height,target.height),heading:lerp(from.heading,target.heading)};
+   entry.model.modelMatrix=buildMatrix(target,entry.current.longitude,entry.current.latitude,entry.current.height,entry.current.heading);
+  }
+ };
+ v.scene.preUpdate.addEventListener(tick);
+ const timer=setInterval(()=>{
+  const currentIds=new Set(nearbyFlights.map(f=>String(f.id??f.callsign??"")).filter(Boolean));
+  for(const [id,entry] of models){
+   if(currentIds.has(id)||entry.landedAt)continue;
+   if(now()-entry.lastSeen>45000){if(entry.model)v.scene.primitives.remove(entry.model);models.delete(id);log("info","Модель удалена: рейс больше не поступает в LiveFeed",{aircraftId:id});}
+  }
+ },5000);
+ for(const flight of nearbyFlights)updateFlight(flight);
+ return()=>{
+  disposed=true;clearInterval(timer);v.scene.preUpdate.removeEventListener(tick);
+  for(const [id,entry] of models){if(entry.model&&!entry.landedAt){v.scene.primitives.remove(entry.model);models.delete(id);}}
+ };
+},[airplaneMode,deviceEnabled,nearbyFlights]);
 useEffect(()=>{if(!host.current)return;Cesium.Ion.defaultAccessToken=import.meta.env.VITE_CESIUM_ION_TOKEN||"";const v=new Cesium.Viewer(host.current,{animation:false,timeline:false,geocoder:false,homeButton:false,sceneModePicker:false,baseLayerPicker:false,navigationHelpButton:false,fullscreenButton:false,infoBox:false,selectionIndicator:false,shouldAnimate:true,terrainProvider:new Cesium.EllipsoidTerrainProvider(),baseLayer:false});viewer.current=v;const windowShader=createWindowShader();const updateWindowLighting=()=>{if(v.isDestroyed()||windowShader.isDestroyed())return;const date=Cesium.JulianDate.toDate(v.clock.currentTime);const hour=(date.getUTCHours()+3+date.getUTCMinutes()/60+date.getUTCSeconds()/3600)%24;const evening=smoothWindowStep(17.5,20.5,hour);const morning=1-smoothWindowStep(4.0,7.0,hour);windowShader.setUniform("u_nightFactor",Math.max(evening,morning));};v.clock.onTick.addEventListener(updateWindowLighting);updateWindowLighting();v.scene.globe.depthTestAgainstTerrain=true;v.scene.globe.enableLighting=true;v.scene.globe.showWaterEffect=true;v.scene.globe.showGroundAtmosphere=true;v.scene.skyAtmosphere.show=true;v.scene.sun.show=true;v.scene.moon.show=true;v.scene.screenSpaceCameraController.enableRotate=true;v.scene.screenSpaceCameraController.enableZoom=true;v.scene.screenSpaceCameraController.enableTilt=true;v.scene.screenSpaceCameraController.enableLook=true;v.scene.screenSpaceCameraController.enableTranslate=true;v.scene.screenSpaceCameraController.minimumZoomDistance=15;v.scene.screenSpaceCameraController.maximumZoomDistance=30000000;v.clock.currentTime=Cesium.JulianDate.fromDate(new Date());v.clock.clockStep=Cesium.ClockStep.TICK_DEPENDENT;v.clock.multiplier=120;v.clock.shouldAnimate=true;v.camera.setView({destination:Cesium.Cartesian3.fromDegrees(37.6173,55.7558,18000)});
 let lakhtaModel=null;
 Cesium.Model.fromGltfAsync({
