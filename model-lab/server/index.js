@@ -444,10 +444,10 @@ function extractRenderHubDownloadIds(html) {
   const source = decodePageValue(html);
   const ids = new Set();
   const patterns = [
-    /\\/dl\\/([a-f0-9]{8,64})/gi,
+    /\/dl\/([a-f0-9]{8,64})/gi,
     /(?:my-downloads|my_downloads)[^"'<>]{0,180}?[?&](?:add|item|item_id|id)=([a-f0-9]{8,64})/gi,
-    /(?:download_item|downloadItem|addToDownloads|add_to_downloads)\\s*\\(\\s*["']?([a-f0-9]{8,64})/gi,
-    /["'](?:itemId|item_id|modelId|model_id|productId|product_id|downloadId|download_id)["']\\s*:\\s*["']?([a-f0-9]{8,64})/gi,
+    /(?:download_item|downloadItem|addToDownloads|add_to_downloads)\s*\(\s*["']?([a-f0-9]{8,64})/gi,
+    /["'](?:itemId|item_id|modelId|model_id|productId|product_id|downloadId|download_id)["']\s*:\s*["']?([a-f0-9]{8,64})/gi,
     /(?:data-item-id|data-model-id|data-product-id|data-download-id)=["']([a-f0-9]{8,64})["']/gi
   ];
   for (const pattern of patterns) {
