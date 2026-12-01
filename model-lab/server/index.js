@@ -459,7 +459,23 @@ async function importPublicAsset(sourceUrl, workDir, log) {
   let assetUrl = sourceUrl;
   let title = path.basename(parsed.pathname).replace(/\.[^.]+$/, "") || "3D model";
   let sourceHost = parsed.hostname.replace(/^www\./, "");
-  if (!MODEL_EXTENSIONS.has(ext)) {
+  const isRenderHubHost = parsed.hostname === "renderhub.com" || parsed.hostname.endsWith(".renderhub.com");
+  const isRenderHubDownload = isRenderHubHost && /^\/dl\/[a-f0-9]{8,64}\/?$/i.test(parsed.pathname);
+  if (isRenderHubDownload) {
+    log("Обнаружена прямая ссылка RenderHub /dl/ · проверяем выдачу файла…");
+    const attempt = await fetchPublicResource(sourceUrl, MAX_DOWNLOAD_BYTES);
+    const responseLooksHtml = attempt.contentType.includes("text/html") ||
+      /^\s*<(?:!doctype|html|head|body)/i.test(attempt.data.toString("utf8", 0, 300));
+    if (responseLooksHtml) {
+      throw new Error("RenderHub вернул HTML вместо файла. Сервер Model Lab не использует cookies твоего браузера; если ссылка требует авторизованную сессию, скачай файл в браузере и загрузи его через кнопку импорта файла.");
+    }
+    const directExt = inferAssetExtension(attempt.url || sourceUrl, attempt.contentType, attempt.contentDisposition);
+    if (![".glb", ".gltf", ".zip"].includes(directExt)) {
+      throw new Error("RenderHub /dl/ не вернул поддерживаемый GLB, GLTF или ZIP. Content-Type: " + (attempt.contentType || "не указан"));
+    }
+    assetUrl = attempt.url || sourceUrl;
+    await saveAndPrepareAsset(attempt.data, directExt, workDir, title, log);
+  } else if (!MODEL_EXTENSIONS.has(ext)) {
     const isRenderHub = parsed.hostname === "renderhub.com" || parsed.hostname.endsWith(".renderhub.com");
     const listingPath = /^\/(?:free-3d-models|3d-models|glb-3d-models|fbx-3d-models|obj-3d-models)(?:\/|$)/i.test(parsed.pathname);
     if (isRenderHub && listingPath) throw new Error("Для RenderHub пришли ссылку на страницу конкретной модели, а не на каталог.");
