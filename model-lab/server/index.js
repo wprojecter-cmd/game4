@@ -338,7 +338,7 @@ async function extractZipSafely(buffer, destination) {
   let count = 0;
   let total = 0;
   for await (const entry of parser) {
-    const relative = String(entry.path || "").replace(/\\\\/g, "/");
+    const relative = String(entry.path || "").replace(/\\/g, "/");
     if (entry.type === "Directory") { entry.autodrain(); continue; }
     if (!relative || relative.startsWith("/") || /^[a-zA-Z]:/.test(relative) ||
         relative.split("/").some((part) => !part || part === "." || part === "..")) {
