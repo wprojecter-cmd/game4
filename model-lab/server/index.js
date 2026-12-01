@@ -286,6 +286,7 @@ async function fetchPublicResource(rawUrl, maxBytes) {
     });
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const location = response.headers.get("location");
+      await response.body?.cancel().catch(() => {});
       if (!location) throw new Error("Источник вернул редирект без адреса.");
       current = new URL(location, url).toString();
       continue;
@@ -293,8 +294,18 @@ async function fetchPublicResource(rawUrl, maxBytes) {
     if (!response.ok) throw new Error("Источник вернул HTTP " + response.status + ".");
     const declared = Number(response.headers.get("content-length") || 0);
     if (declared > maxBytes) throw new Error("Файл превышает экспериментальный лимит " + Math.round(maxBytes / 1024 / 1024) + " МБ.");
-    const data = Buffer.from(await response.arrayBuffer());
-    if (data.length > maxBytes) throw new Error("Загруженный файл превышает допустимый размер.");
+    const chunks = [];
+    let received = 0;
+    if (!response.body) throw new Error("Источник не вернул содержимое файла.");
+    for await (const chunk of response.body) {
+      received += chunk.length;
+      if (received > maxBytes) {
+        await response.body.cancel().catch(() => {});
+        throw new Error("Загруженный файл превышает допустимый размер.");
+      }
+      chunks.push(Buffer.from(chunk));
+    }
+    const data = Buffer.concat(chunks, received);
     return { data, url: response.url || current, contentType: response.headers.get("content-type") || "" };
   }
   throw new Error("Слишком много перенаправлений источника.");
