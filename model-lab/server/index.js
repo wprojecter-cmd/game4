@@ -532,5 +532,5 @@ app.get("*", async (_req, res, next) => {
 
 app.listen(PORT, "0.0.0.0", () => {
   console.log("[Model Lab] API listening on port " + PORT);
-  console.log("[Model Lab] Sketchfab public-page importer enabled; Python: " + PYTHON);
+  console.log("[Model Lab] Multi-source public model importer enabled; Sketchfab Python: " + PYTHON);
 });
