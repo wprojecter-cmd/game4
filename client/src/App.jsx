@@ -84,10 +84,12 @@ useEffect(()=>{
  const log=(level,message,details={})=>setAircraftLogs(prev=>[{id:Date.now()+Math.random(),time:new Date().toLocaleTimeString(),level,message,details},...prev].slice(0,40));
  const modelUrl=(API||"").replace(/\/$/,"")+"/models/airbus_a320_s7_airlines.glb";
  const toHeading=(degrees)=>Cesium.Math.toRadians(Number.isFinite(degrees)?degrees:0);
- const AIRCRAFT_MATRIX_SCALE=0.1;
+ const AIRCRAFT_MATRIX_SCALE=0.05;
+ const AIRCRAFT_HEADING_OFFSET_DEG=90;
  const buildMatrix=(flight,lon,lat,height,heading)=>{
   const position=Cesium.Cartesian3.fromDegrees(lon,lat,height);
-  const hpr=new Cesium.HeadingPitchRoll(toHeading(heading),0,0);
+  const correctedHeading=Number(heading||0)+AIRCRAFT_HEADING_OFFSET_DEG;
+  const hpr=new Cesium.HeadingPitchRoll(toHeading(correctedHeading),0,0);
   const matrix=Cesium.Transforms.headingPitchRollToFixedFrame(position,hpr);
   return Cesium.Matrix4.multiplyByUniformScale(matrix,AIRCRAFT_MATRIX_SCALE,matrix);
  };
@@ -105,7 +107,7 @@ useEffect(()=>{
   const speedKnots=Number.isFinite(speedRaw)?speedRaw:null;
   const landed=agl<30&&speedKnots!==null&&speedKnots<45;
   const previous=models.get(id);
-  const target={longitude:Number(flight.longitude),latitude:Number(flight.latitude),height:Math.max(ground+2,altitudeMeters),heading:Number(flight.heading)||0,agl,speedKnots,flight,landed,lastSeen:now(),removeAt:null};
+  const target={longitude:Number(flight.longitude),latitude:Number(flight.latitude),height:landed?ground+0.5:Math.max(ground+1,altitudeMeters),heading:Number(flight.heading)||0,agl,speedKnots,flight,landed,lastSeen:now(),removeAt:null};
   if(previous){
    previous.from={longitude:previous.current.longitude,latitude:previous.current.latitude,height:previous.current.height,heading:previous.current.heading};
    previous.target=target;previous.started=now();previous.duration=12000;previous.lastSeen=now();
@@ -119,7 +121,7 @@ useEffect(()=>{
    if(disposed||v.isDestroyed()||!models.has(id)){model.destroy();return;}
    entry.model=model;entry.loading=false;model.id={type:"tracked-aircraft",aircraftId:id,flightNumber:flight.flightNumber||flight.callsign||id};v.scene.primitives.add(model);
    const initialRadius=Number(model.boundingSphere?.radius);
-   if(Number.isFinite(initialRadius)&&initialRadius>0){const scale=2.5/initialRadius;model.scale=scale;entry.appliedScale=scale;log("info","Масштаб GLB уменьшен в 10 раз относительно предыдущей калибровки",{aircraftId:id,originalBoundingRadiusMeters:Number(initialRadius.toFixed(2)),targetBoundingRadiusMeters:2.5,scale:Number(scale.toFixed(7)),calibration:"matrix-level-0.1x",matrixScale:AIRCRAFT_MATRIX_SCALE});}
+   if(Number.isFinite(initialRadius)&&initialRadius>0){const scale=2.5/initialRadius;model.scale=scale;entry.appliedScale=scale;log("info","Масштаб GLB уменьшен в 10 раз относительно предыдущей калибровки",{aircraftId:id,originalBoundingRadiusMeters:Number(initialRadius.toFixed(2)),targetBoundingRadiusMeters:2.5,scale:Number(scale.toFixed(7)),calibration:"matrix-level-0.05x",matrixScale:AIRCRAFT_MATRIX_SCALE,headingOffsetDegrees:AIRCRAFT_HEADING_OFFSET_DEG});}
    else{model.scale=0.001;entry.appliedScale=0.001;log("warning","Габариты GLB пока недоступны; применён уменьшенный резервный масштаб 0.001",{aircraftId:id});}
    log("success","3D-модель самолёта загружена",{aircraftId:id,flight:flight.flightNumber||flight.callsign||null,aglFeet:Math.round(agl/0.3048)});
   }).catch(error=>{entry.loading=false;entry.loadError=error.message;log("error","Не удалось загрузить GLB самолёта",{aircraftId:id,message:error.message,url:modelUrl});});
