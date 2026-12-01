@@ -331,8 +331,7 @@ function decodePageValue(value) {
     .replace(/\\u0026/gi, "&")
     .replace(/\\u003d/gi, "=")
     .replace(/\\u002f/gi, "/")
-    .replace(/\\\//g, "/")
-    .replace(/&amp;/gi, "&");
+    .replace(/\\\//g, "/");
 }
 
 function findModelLinks(html, pageUrl) {
@@ -350,26 +349,24 @@ function findModelLinks(html, pageUrl) {
   };
 
   // Standard HTML attributes, including lazy-loaded and provider-specific data attributes.
-  const attributes = /(?:href|src|content|data-[\\w:-]+)\\s*=\\s*(["'])(.*?)\\1/gi;
+  const attributes = /(?:href|src|content|data-[\w:-]+)\s*=\s*(["'])(.*?)\1/gi;
   let match;
   while ((match = attributes.exec(source))) add(match[2]);
 
   // URLs embedded in JSON, hydration state, script strings, or escaped page data.
-  const escaped = source.replace(/\\\\(["'])/g, "$1");
   const urlPatterns = [
-    /https?:\\?\/\\?\/[^"'\\s<>\\\\]+/gi,
-    /["'](?:url|src|uri|download|downloadUrl|download_url|file|fileUrl|file_url|asset|assetUrl|asset_url|model|modelUrl|model_url)["']\\s*:\\s*["']([^"']+)["']/gi,
-    /(?:https?:)?\\\\?\/\\\\?\/[^"'\\s<>]+\\.(?:glb|gltf|zip)(?:\\?[^"'\\s<>]*)?/gi
+    /https?:\/\/[^"'\s<>\\]+/gi,
+    /["'](?:url|src|uri|download|downloadUrl|download_url|file|fileUrl|file_url|asset|assetUrl|asset_url|model|modelUrl|model_url)["']\s*:\s*["']([^"']+)["']/gi
   ];
   for (const pattern of urlPatterns) {
-    while ((match = pattern.exec(escaped))) add(match[1] || match[0]);
+    while ((match = pattern.exec(source))) add(match[1] || match[0]);
   }
   return [...found].slice(0, 60);
 }
 
 function detectLoginGate(html) {
   const source = decodePageValue(html);
-  const hasLoginAction = /(?:showLogin\\s*\\(|login-form|name=["']password["'])/i.test(source);
+  const hasLoginAction = /(?:showLogin\s*\(|login-form|name=["']password["'])/i.test(source);
   const hasDownloadIntent = /(?:download|download-item|download_item)/i.test(source);
   return hasLoginAction && hasDownloadIntent;
 }
