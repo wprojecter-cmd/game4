@@ -1,6 +1,6 @@
 # My Subscribers — Model Lab
 
-Standalone 3D inspection space with a local Sketchfab import service.
+Standalone 3D inspection space with an experimental multi-source public model importer.
 
 ## Local development
 
