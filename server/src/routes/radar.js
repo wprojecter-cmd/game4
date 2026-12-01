@@ -1,5 +1,7 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
+import crypto from "node:crypto";
+import { DeviceEntitlement } from "../models/DeviceActivation.js";
 
 const router = Router();
 const LIVEFEED_URL = process.env.FR24_LIVEFEED_URL || "https://data-feed.flightradar24.com/fr24.feed.api.v1.Feed/LiveFeed";
@@ -8,6 +10,22 @@ const REQUEST_HEX = "000000005b0a140d0000b442150000b4c21d000034c32500003443121d0
 
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const TIMEOUT_MS = 20_000;
+
+async function requireActivatedDeviceForDeviceMode(req,res,next){
+  if(req.body?.deviceMode!==true)return next();
+  const deviceId=req.get("x-device-id"),deviceSecret=req.get("x-device-secret");
+  if(typeof deviceId!=="string"||!/^[a-f0-9-]{36}$/i.test(deviceId)||typeof deviceSecret!=="string"||!/^[a-f0-9]{64}$/i.test(deviceSecret)){
+    return res.status(403).json({message:"Для режима самолётов требуется активированное устройство."});
+  }
+  try{
+    const entitlement=await DeviceEntitlement.findOne({deviceId,userId:req.userId,revokedAt:null}).select("+secretHash");
+    const supplied=crypto.createHash("sha256").update(deviceSecret).digest("hex");
+    const a=Buffer.from(entitlement?.secretHash||"");
+    const b=Buffer.from(supplied);
+    if(!entitlement||a.length!==b.length||!crypto.timingSafeEqual(a,b))return res.status(403).json({message:"Доступ этого устройства к режиму самолётов не подтверждён."});
+    return next();
+  }catch(error){return next(error);}
+}
 
 
 function readVarint(buffer, state) {
@@ -410,7 +428,7 @@ function decodeGrpcWebResponse(responseBytes, responseHeaders) {
   return result;
 }
 
-router.post("/livefeed-probe", requireAuth, async (req, res) => {
+router.post("/livefeed-probe", requireAuth, requireActivatedDeviceForDeviceMode, async (req, res) => {
   const bearer = process.env.FR24_LIVEFEED_BEARER || "fictional_token";
   const deviceId = process.env.FR24_DEVICE_ID || "web-00000000-0000-4000-8000-000000000000";
   const platform = process.env.FR24_PLATFORM || "web-radar-lab";
