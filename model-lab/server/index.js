@@ -381,14 +381,16 @@ function extractRenderHubCandidates(html, pageUrl) {
     if (!raw) return;
     try {
       const url = new URL(String(raw).replace(/\\u0026/g, "&").replace(/\\\//g, "/"), pageUrl);
-      if (url.protocol === "https:" && (url.hostname === "renderhub.com" || url.hostname.endsWith(".renderhub.com") ||
-          /download|file|asset/i.test(url.pathname))) candidates.add(url.toString());
+      // Download buttons may point to a separate CDN host with opaque file names.
+      // Only URLs extracted from explicit download metadata/buttons are passed here;
+      // fetchPublicResource validates the host, redirects, and public IPs before fetching.
+      if (url.protocol === "https:") candidates.add(url.toString());
     } catch { /* Ignore malformed candidates. */ }
   };
   const anchors = source.match(/<a\b[^>]*>[\s\S]*?<\/a>/gi) || [];
   for (const anchor of anchors) {
     if (!/download|download-item|download_item/i.test(anchor)) continue;
-    const href = anchor.match(/(?:href|data-href|data-url|data-download-url|data-file-url)=["']([^"']+)["']/i);
+    const href = anchor.match(/(?:href|data-href|data-url|data-download-url|data-file-url|data-download|data-file)=["']([^"']+)["']/i);
     if (href) add(href[1]);
   }
   const tags = source.match(/<(?:button|form)[^>]*>/gi) || [];
