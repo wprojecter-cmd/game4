@@ -53,7 +53,7 @@ useEffect(()=>{
   try{
    const centerPoint=new Cesium.Cartesian2(v.scene.canvas.clientWidth/2,v.scene.canvas.clientHeight/2);
    const hit=v.camera.pickEllipsoid(centerPoint,v.scene.globe.ellipsoid);
-   const carto=hit?Cesium.Cartographic.fromCartesian(hit):v.camera.positionCartographic;
+   const carto=inGame?v.camera.positionCartographic:(hit?Cesium.Cartographic.fromCartesian(hit):v.camera.positionCartographic);
    if(!carto)throw new Error("Не удалось определить положение игрока/камеры");
    const latitude=Cesium.Math.toDegrees(carto.latitude),longitude=Cesium.Math.toDegrees(carto.longitude);
    const payloadHex=nearbyAircraftPayload(latitude,longitude,35);
@@ -72,7 +72,7 @@ useEffect(()=>{
   finally{busy=false;}
  };
  poll();const timer=setInterval(poll,15000);return()=>{alive=false;clearInterval(timer);};
-},[airplaneMode,deviceEnabled]);
+},[airplaneMode,deviceEnabled,inGame]);
 useEffect(()=>{if(!host.current)return;Cesium.Ion.defaultAccessToken=import.meta.env.VITE_CESIUM_ION_TOKEN||"";const v=new Cesium.Viewer(host.current,{animation:false,timeline:false,geocoder:false,homeButton:false,sceneModePicker:false,baseLayerPicker:false,navigationHelpButton:false,fullscreenButton:false,infoBox:false,selectionIndicator:false,shouldAnimate:true,terrainProvider:new Cesium.EllipsoidTerrainProvider(),baseLayer:false});viewer.current=v;const windowShader=createWindowShader();const updateWindowLighting=()=>{if(v.isDestroyed()||windowShader.isDestroyed())return;const date=Cesium.JulianDate.toDate(v.clock.currentTime);const hour=(date.getUTCHours()+3+date.getUTCMinutes()/60+date.getUTCSeconds()/3600)%24;const evening=smoothWindowStep(17.5,20.5,hour);const morning=1-smoothWindowStep(4.0,7.0,hour);windowShader.setUniform("u_nightFactor",Math.max(evening,morning));};v.clock.onTick.addEventListener(updateWindowLighting);updateWindowLighting();v.scene.globe.depthTestAgainstTerrain=true;v.scene.globe.enableLighting=true;v.scene.globe.showWaterEffect=true;v.scene.globe.showGroundAtmosphere=true;v.scene.skyAtmosphere.show=true;v.scene.sun.show=true;v.scene.moon.show=true;v.scene.screenSpaceCameraController.enableRotate=true;v.scene.screenSpaceCameraController.enableZoom=true;v.scene.screenSpaceCameraController.enableTilt=true;v.scene.screenSpaceCameraController.enableLook=true;v.scene.screenSpaceCameraController.enableTranslate=true;v.scene.screenSpaceCameraController.minimumZoomDistance=15;v.scene.screenSpaceCameraController.maximumZoomDistance=30000000;v.clock.currentTime=Cesium.JulianDate.fromDate(new Date());v.clock.clockStep=Cesium.ClockStep.TICK_DEPENDENT;v.clock.multiplier=120;v.clock.shouldAnimate=true;v.camera.setView({destination:Cesium.Cartesian3.fromDegrees(37.6173,55.7558,18000)});
 let lakhtaModel=null;
 Cesium.Model.fromGltfAsync({
