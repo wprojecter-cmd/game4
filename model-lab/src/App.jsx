@@ -316,7 +316,7 @@ export default function App() {
               {importing ? "ЗАГРУЗКА…" : "ИМПОРТИРОВАТЬ ↗"}
             </button>
           </form>
-          <div className="import-hint">Sketchfab и RenderHub · публичные GLB / GLTF / ZIP. Если RenderHub требует вход, импорт остановится.</div>
+          <div className="import-hint">Универсальный поиск публичных GLB / GLTF / ZIP на страницах моделей. Сайты с авторизацией могут не поддерживаться.</div>
           <div className="terminal">
             <div className="terminal-head"><span><i /> IMPORT TERMINAL</span><small>{importing ? "RUNNING" : "IDLE"}</small></div>
             <div className="terminal-body" ref={terminalRef} aria-live="polite">
