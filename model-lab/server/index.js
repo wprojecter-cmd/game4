@@ -158,7 +158,7 @@ app.get("/api/models/:id/download", async (req, res) => {
     } else if (id === "cesium-man") {
       modelDir = path.join(PUBLIC_DIR, "models", "cesium-man.glb");
       downloadName = "cesium-man.zip";
-    } else if (/^import-(?:[a-f0-9]{32}|generic)-[a-f0-9]{8}$/.test(id)) {
+    } else if (/^import-(?:(?:[a-f0-9]{32}|generic)-[a-f0-9]{8}|upload-[a-f0-9]{16})$/.test(id)) {
       const entries = await fs.readdir(IMPORT_DIR, { withFileTypes: true });
       for (const entry of entries) {
         if (!entry.isDirectory()) continue;
@@ -470,14 +470,14 @@ async function importPublicAsset(sourceUrl, workDir, log) {
     }
     const html = page.data.toString("utf8");
     title = pageTitle(html, title);
-    if (isRenderHub && detectLoginGate(html)) {
-      throw new Error("Страница RenderHub доступна публично, но кнопка загрузки требует входа в аккаунт. Скачай модель вручную и импортируй файл напрямую.");
-    }
+    const loginGate = isRenderHub && detectLoginGate(html);
     const candidates = isRenderHub
       ? extractRenderHubCandidates(html, page.url || sourceUrl)
       : findModelLinks(html, page.url || sourceUrl);
     if (!candidates.length) throw new Error(isRenderHub
-      ? "RenderHub не показал публичную ссылку на файл. Возможно, бесплатная загрузка требует входа в аккаунт."
+      ? (loginGate
+        ? "Страница RenderHub открыта, но доступная кнопка загрузки требует входа в аккаунт; публичная ссылка на файл в HTML не найдена. Скачай разрешённую модель вручную и загрузи её файлом."
+        : "RenderHub не показал публичную прямую ссылку на файл модели. Возможно, загрузка доступна только после входа или загружается динамически.")
       : "На странице не найдена публичная прямая ссылка на поддерживаемый GLB, GLTF или ZIP. Возможны авторизация, динамическая загрузка или отсутствие открытого файла.");
     let lastError = null;
     let downloaded = null;
