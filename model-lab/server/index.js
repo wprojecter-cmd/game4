@@ -321,24 +321,57 @@ function pageTitle(html, fallback) {
   return htmlText(match?.[1] || fallback).replace(/<[^>]+>/g, "").trim().slice(0, 140) || fallback;
 }
 
+function decodePageValue(value) {
+  return String(value || "")
+    .replace(/&amp;/gi, "&")
+    .replace(/&#x2f;/gi, "/")
+    .replace(/&#x3a;/gi, ":")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\\u0026/gi, "&")
+    .replace(/\\u003d/gi, "=")
+    .replace(/\\u002f/gi, "/")
+    .replace(/\\\//g, "/")
+    .replace(/&amp;/gi, "&");
+}
+
 function findModelLinks(html, pageUrl) {
-  const source = htmlText(html);
+  const source = decodePageValue(html);
   const found = new Set();
-  const patterns = [
-    /(?:href|src|content)\s*=\s*["']([^"']+)["']/gi,
-    /https?:\/\/[^"'\s<>]+/gi
+  const add = (raw) => {
+    if (!raw) return;
+    const cleaned = decodePageValue(String(raw).trim()).replace(/^["']|["']$/g, "");
+    try {
+      const url = new URL(cleaned, pageUrl);
+      if (url.protocol === "https:" && MODEL_EXTENSIONS.has(path.extname(url.pathname).toLowerCase())) {
+        found.add(url.toString());
+      }
+    } catch { /* Ignore non-URL page data. */ }
+  };
+
+  // Standard HTML attributes, including lazy-loaded and provider-specific data attributes.
+  const attributes = /(?:href|src|content|data-[\\w:-]+)\\s*=\\s*(["'])(.*?)\\1/gi;
+  let match;
+  while ((match = attributes.exec(source))) add(match[2]);
+
+  // URLs embedded in JSON, hydration state, script strings, or escaped page data.
+  const escaped = source.replace(/\\\\(["'])/g, "$1");
+  const urlPatterns = [
+    /https?:\\?\/\\?\/[^"'\\s<>\\\\]+/gi,
+    /["'](?:url|src|uri|download|downloadUrl|download_url|file|fileUrl|file_url|asset|assetUrl|asset_url|model|modelUrl|model_url)["']\\s*:\\s*["']([^"']+)["']/gi,
+    /(?:https?:)?\\\\?\/\\\\?\/[^"'\\s<>]+\\.(?:glb|gltf|zip)(?:\\?[^"'\\s<>]*)?/gi
   ];
-  for (const pattern of patterns) {
-    let match;
-    while ((match = pattern.exec(source))) {
-      const raw = String(match[1] || match[0]).replace(/\\u0026/g, "&").replace(/\\\//g, "/").trim();
-      try {
-        const url = new URL(raw, pageUrl);
-        if (MODEL_EXTENSIONS.has(path.extname(url.pathname).toLowerCase())) found.add(url.toString());
-      } catch { /* Ignore non-URL page data. */ }
-    }
+  for (const pattern of urlPatterns) {
+    while ((match = pattern.exec(escaped))) add(match[1] || match[0]);
   }
-  return [...found].slice(0, 30);
+  return [...found].slice(0, 60);
+}
+
+function detectLoginGate(html) {
+  const source = decodePageValue(html);
+  const hasLoginAction = /(?:showLogin\\s*\\(|login-form|name=["']password["'])/i.test(source);
+  const hasDownloadIntent = /(?:download|download-item|download_item)/i.test(source);
+  return hasLoginAction && hasDownloadIntent;
 }
 
 async function extractZipSafely(buffer, destination) {
@@ -440,12 +473,15 @@ async function importPublicAsset(sourceUrl, workDir, log) {
     }
     const html = page.data.toString("utf8");
     title = pageTitle(html, title);
+    if (isRenderHub && detectLoginGate(html)) {
+      throw new Error("Страница RenderHub доступна публично, но кнопка загрузки требует входа в аккаунт. Скачай модель вручную и импортируй файл напрямую.");
+    }
     const candidates = isRenderHub
       ? extractRenderHubCandidates(html, page.url || sourceUrl)
       : findModelLinks(html, page.url || sourceUrl);
     if (!candidates.length) throw new Error(isRenderHub
       ? "RenderHub не показал публичную ссылку на файл. Возможно, бесплатная загрузка требует входа в аккаунт."
-      : "На публичной странице не найдена прямая ссылка на .glb, .gltf или .zip. Если сайт требует вход, оплату или JavaScript-сессию, такой импорт пока не поддерживается.");
+      : "На странице не найдена публичная прямая ссылка на поддерживаемый GLB, GLTF или ZIP. Возможны авторизация, динамическая загрузка или отсутствие открытого файла.");
     let lastError = null;
     let downloaded = null;
     let assetExt = "";
