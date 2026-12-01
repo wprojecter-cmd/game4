@@ -311,7 +311,7 @@ export default function App() {
           <div className="section-label">ИМПОРТ ПО ССЫЛКЕ</div>
           <form className="import-form" onSubmit={importModel}>
             <input type="url" value={modelUrl} onChange={(event) => setModelUrl(event.target.value)}
-              placeholder="https://sketchfab.com/3d-models/..." aria-label="Ссылка на страницу 3D-модели" disabled={importing} />
+              placeholder="URL страницы или .glb / .gltf / .zip" aria-label="Ссылка на страницу или файл 3D-модели" disabled={importing} />
             <button type="submit" disabled={importing || !modelUrl.trim()}>
               {importing ? "ЗАГРУЗКА…" : "ИМПОРТИРОВАТЬ ↗"}
             </button>
