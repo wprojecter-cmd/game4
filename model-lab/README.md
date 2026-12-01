@@ -12,17 +12,19 @@ npm run dev
 
 The dev command starts the Vite UI and the local Node API together. The API listens on port 4174; Vite proxies \`/api\` and imported model assets to it.
 
-## Sketchfab import
+## Multi-source import (experimental)
 
-1. Create a Sketchfab API token in your Sketchfab account.
-2. In Codespaces, add it as a secret named \`SKETCHFAB_API_TOKEN\`.
-3. Restart the Codespace or reload its environment, then run \`npm run dev\` from \`model-lab\`.
-4. Paste a Sketchfab model page URL in the importer.
+Paste a public model-page URL or a direct file URL into the importer.
 
-The server uses the Sketchfab v3 model metadata and Download API. The token is only read by the server and is never sent to the browser. The model must be downloadable by the authenticated Sketchfab account.
+- **Sketchfab** keeps its existing dedicated public-viewer importer.
+- Other public pages are inspected for directly linked `.glb`, `.gltf`, or `.zip` assets. This may work with Poly Haven, Smithsonian 3D, CGTrader, RenderHub, and other sites when a public downloadable file is exposed in the page.
+- Direct HTTPS links to `.glb`, `.gltf`, and `.zip` files are supported.
+- ZIP archives are unpacked while preserving relative texture and buffer files. The importer selects a GLB when present, otherwise a GLTF.
+- The generic importer does not use provider APIs, account login, paywalls, CAPTCHAs, or access-control bypasses.
 
-Imported archives are extracted to \`public/models/imported\`. The importer currently accepts Sketchfab model-page URLs and GLTF/GLB archives, with basic archive path and expanded-size checks. It is an experimental prototype, not a hardened public upload service.
+A page that loads its model only through an authenticated session, paid download, or private client-side workflow may not be importable. A standalone GLTF with external resources should be supplied as a ZIP so its dependencies stay together. Public availability does not establish reuse rights; check the creator's license separately.
 
+Imported files are saved under `public/models/imported`. This remains an experimental importer, not a hardened public upload service.
 ## Render
 
 The Model Lab is now a Node web service (not a static site), because imports need a server-side process and writable storage.
