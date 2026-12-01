@@ -113,9 +113,12 @@ useEffect(()=>{
   }
   const entry={id,from:target,target,current:{longitude:target.longitude,latitude:target.latitude,height:target.height,heading:target.heading},started:now(),duration:12000,lastSeen:now(),landedAt:landed?now():null,removeAt:landed?now()+5*60*1000:null,model:null,loading:true};
   models.set(id,entry);
-  Cesium.Model.fromGltfAsync({url:modelUrl,modelMatrix:buildMatrix(target,target.longitude,target.latitude,target.height,target.heading),scale:1,minimumPixelSize:48,maximumScale:500,allowPicking:true}).then(model=>{
+  Cesium.Model.fromGltfAsync({url:modelUrl,modelMatrix:buildMatrix(target,target.longitude,target.latitude,target.height,target.heading),scale:1,minimumPixelSize:0,allowPicking:true}).then(model=>{
    if(disposed||v.isDestroyed()||!models.has(id)){model.destroy();return;}
    entry.model=model;entry.loading=false;model.id={type:"tracked-aircraft",aircraftId:id,flightNumber:flight.flightNumber||flight.callsign||id};v.scene.primitives.add(model);
+   const initialRadius=Number(model.boundingSphere?.radius);
+   if(Number.isFinite(initialRadius)&&initialRadius>0){const scale=25/initialRadius;model.scale=scale;entry.appliedScale=scale;log("info","Масштаб GLB нормализован по габаритам модели",{aircraftId:id,originalBoundingRadiusMeters:Number(initialRadius.toFixed(2)),targetBoundingRadiusMeters:25,scale:Number(scale.toFixed(6)),approxLengthMeters:37.6,approxWingspanMeters:34.1});}
+   else{model.scale=0.01;entry.appliedScale=0.01;log("warning","Габариты GLB пока недоступны; применён резервный масштаб 0.01",{aircraftId:id});}
    log("success","3D-модель самолёта загружена",{aircraftId:id,flight:flight.flightNumber||flight.callsign||null,aglFeet:Math.round(agl/0.3048)});
   }).catch(error=>{entry.loading=false;entry.loadError=error.message;log("error","Не удалось загрузить GLB самолёта",{aircraftId:id,message:error.message,url:modelUrl});});
  };
