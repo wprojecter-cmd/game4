@@ -119,9 +119,12 @@ useEffect(()=>{
    log("success","3D-модель самолёта загружена",{aircraftId:id,flight:flight.flightNumber||flight.callsign||null,aglFeet:Math.round(agl/0.3048)});
   }).catch(error=>{entry.loading=false;entry.loadError=error.message;log("error","Не удалось загрузить GLB самолёта",{aircraftId:id,message:error.message,url:modelUrl});});
  };
+ const processed=new Map();
+ const signature=flight=>[flight.lastUpdate,flight.timestampMs,flight.latitude,flight.longitude,flight.altitudeRaw,flight.heading].join("|");
  const tick=()=>{
   if(disposed||v.isDestroyed())return;
   const time=now();
+  for(const flight of nearbyFlightsRef.current){const id=String(flight.id??flight.callsign??"");if(!id)continue;const sig=signature(flight);if(processed.get(id)!==sig){processed.set(id,sig);updateFlight(flight);}}
   for(const [id,entry] of models){
    if(entry.removeAt&&time>=entry.removeAt){if(entry.model)v.scene.primitives.remove(entry.model);models.delete(id);log("info","Модель приземлившегося самолёта удалена после хранения",{aircraftId:id});continue;}
    if(!entry.model)continue;
@@ -144,7 +147,7 @@ useEffect(()=>{
  for(const flight of nearbyFlightsRef.current)updateFlight(flight);
  return()=>{
   disposed=true;clearInterval(timer);v.scene.preUpdate.removeEventListener(tick);
-  for(const [id,entry] of models){if(entry.model&&!entry.landedAt){v.scene.primitives.remove(entry.model);models.delete(id);}}
+  for(const [id,entry] of models){if(entry.model)v.scene.primitives.remove(entry.model);models.delete(id);}
  };
 },[airplaneMode,deviceEnabled]);
 useEffect(()=>{if(!host.current)return;Cesium.Ion.defaultAccessToken=import.meta.env.VITE_CESIUM_ION_TOKEN||"";const v=new Cesium.Viewer(host.current,{animation:false,timeline:false,geocoder:false,homeButton:false,sceneModePicker:false,baseLayerPicker:false,navigationHelpButton:false,fullscreenButton:false,infoBox:false,selectionIndicator:false,shouldAnimate:true,terrainProvider:new Cesium.EllipsoidTerrainProvider(),baseLayer:false});viewer.current=v;const windowShader=createWindowShader();const updateWindowLighting=()=>{if(v.isDestroyed()||windowShader.isDestroyed())return;const date=Cesium.JulianDate.toDate(v.clock.currentTime);const hour=(date.getUTCHours()+3+date.getUTCMinutes()/60+date.getUTCSeconds()/3600)%24;const evening=smoothWindowStep(17.5,20.5,hour);const morning=1-smoothWindowStep(4.0,7.0,hour);windowShader.setUniform("u_nightFactor",Math.max(evening,morning));};v.clock.onTick.addEventListener(updateWindowLighting);updateWindowLighting();v.scene.globe.depthTestAgainstTerrain=true;v.scene.globe.enableLighting=true;v.scene.globe.showWaterEffect=true;v.scene.globe.showGroundAtmosphere=true;v.scene.skyAtmosphere.show=true;v.scene.sun.show=true;v.scene.moon.show=true;v.scene.screenSpaceCameraController.enableRotate=true;v.scene.screenSpaceCameraController.enableZoom=true;v.scene.screenSpaceCameraController.enableTilt=true;v.scene.screenSpaceCameraController.enableLook=true;v.scene.screenSpaceCameraController.enableTranslate=true;v.scene.screenSpaceCameraController.minimumZoomDistance=15;v.scene.screenSpaceCameraController.maximumZoomDistance=30000000;v.clock.currentTime=Cesium.JulianDate.fromDate(new Date());v.clock.clockStep=Cesium.ClockStep.TICK_DEPENDENT;v.clock.multiplier=120;v.clock.shouldAnimate=true;v.camera.setView({destination:Cesium.Cartesian3.fromDegrees(37.6173,55.7558,18000)});
