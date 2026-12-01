@@ -42,6 +42,7 @@ function describeProgress(token) {
 
 app.use(express.json({ limit: "16kb" }));
 
+
 function sendEvent(res, payload) {
   if (!res.writableEnded) res.write("data: " + JSON.stringify(payload) + "\n\n");
 }
@@ -157,7 +158,7 @@ app.get("/api/models/:id/download", async (req, res) => {
     } else if (id === "cesium-man") {
       modelDir = path.join(PUBLIC_DIR, "models", "cesium-man.glb");
       downloadName = "cesium-man.zip";
-    } else if (/^import-[a-f0-9]{32}-[a-f0-9]{8}$/.test(id)) {
+    } else if (/^import-(?:[a-f0-9]{32}|generic)-[a-f0-9]{8}$/.test(id)) {
       const entries = await fs.readdir(IMPORT_DIR, { withFileTypes: true });
       for (const entry of entries) {
         if (!entry.isDirectory()) continue;
@@ -237,11 +238,197 @@ app.get("/api/models", async (_req, res) => {
   }
 });
 
+
+const MODEL_EXTENSIONS = new Set([".glb", ".gltf", ".zip"]);
+const MAX_DOWNLOAD_BYTES = 500 * 1024 * 1024;
+const MAX_PAGE_BYTES = 8 * 1024 * 1024;
+
+function isPrivateAddress(address) {
+  const value = String(address || "").toLowerCase();
+  if (value.includes(":")) {
+    return value === "::1" || value === "::" || value.startsWith("fc") || value.startsWith("fd") ||
+      /^fe[89ab]/.test(value) || value.startsWith("::ffff:127.") || value.startsWith("::ffff:10.") ||
+      value.startsWith("::ffff:192.168.") || value.startsWith("::ffff:169.254.");
+  }
+  const parts = value.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b] = parts;
+  return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+}
+
+async function validatePublicUrl(raw) {
+  let url;
+  try { url = new URL(raw); } catch { throw new Error("Некорректная ссылка на источник модели."); }
+  if (url.protocol !== "https:" || url.username || url.password || !url.hostname || url.port && url.port !== "443") {
+    throw new Error("Разрешены только общедоступные HTTPS-ссылки без авторизации.");
+  }
+  const host = url.hostname.toLowerCase();
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(":")) {
+    throw new Error("Локальные и IP-адреса не поддерживаются.");
+  }
+  const { lookup } = await import("node:dns/promises");
+  const addresses = await lookup(host, { all: true, verbatim: true }).catch(() => []);
+  if (!addresses.length || addresses.some((item) => isPrivateAddress(item.address))) {
+    throw new Error("Источник не разрешается в общедоступный IP-адрес.");
+  }
+  return url;
+}
+
+async function fetchPublicResource(rawUrl, maxBytes) {
+  let current = rawUrl;
+  for (let redirects = 0; redirects <= 4; redirects += 1) {
+    const url = await validatePublicUrl(current);
+    const response = await fetch(url, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(30000),
+      headers: { "User-Agent": "MySubscribers-ModelLab/1.0", "Accept": "text/html,application/octet-stream,*/*" }
+    });
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers.get("location");
+      if (!location) throw new Error("Источник вернул редирект без адреса.");
+      current = new URL(location, url).toString();
+      continue;
+    }
+    if (!response.ok) throw new Error("Источник вернул HTTP " + response.status + ".");
+    const declared = Number(response.headers.get("content-length") || 0);
+    if (declared > maxBytes) throw new Error("Файл превышает экспериментальный лимит " + Math.round(maxBytes / 1024 / 1024) + " МБ.");
+    const data = Buffer.from(await response.arrayBuffer());
+    if (data.length > maxBytes) throw new Error("Загруженный файл превышает допустимый размер.");
+    return { data, url: response.url || current, contentType: response.headers.get("content-type") || "" };
+  }
+  throw new Error("Слишком много перенаправлений источника.");
+}
+
+function htmlText(value) {
+  return String(value || "").replace(/&amp;/gi, "&").replace(/&#x2f;/gi, "/").replace(/\\\//g, "/");
+}
+
+function pageTitle(html, fallback) {
+  const match = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) ||
+    html.match(/property=["']og:title["'][^>]*content=["']([^"']+)/i);
+  return htmlText(match?.[1] || fallback).replace(/<[^>]+>/g, "").trim().slice(0, 140) || fallback;
+}
+
+function findModelLinks(html, pageUrl) {
+  const source = htmlText(html);
+  const found = new Set();
+  const patterns = [
+    /(?:href|src|content)\\s*=\\s*["']([^"']+)["']/gi,
+    /https?:\\?\\?\\?\/\/[^"'\\s<>]+/gi
+  ];
+  for (const pattern of patterns) {
+    let match;
+    while ((match = pattern.exec(source))) {
+      const raw = String(match[1] || match[0]).replace(/\\u0026/g, "&").replace(/\\\//g, "/").trim();
+      try {
+        const url = new URL(raw, pageUrl);
+        if (MODEL_EXTENSIONS.has(path.extname(url.pathname).toLowerCase())) found.add(url.toString());
+      } catch { /* Ignore non-URL page data. */ }
+    }
+  }
+  return [...found].slice(0, 30);
+}
+
+async function extractZipSafely(buffer, destination) {
+  const directory = await import("node:fs/promises");
+  const unzipper = (await import("unzipper")).default;
+  const parser = unzipper.Parse({ forceStream: true });
+  parser.end(buffer);
+  let count = 0;
+  let total = 0;
+  for await (const entry of parser) {
+    const relative = String(entry.path || "").replace(/\\\\/g, "/");
+    if (entry.type === "Directory") { entry.autodrain(); continue; }
+    if (!relative || relative.startsWith("/") || /^[a-zA-Z]:/.test(relative) ||
+        relative.split("/").some((part) => !part || part === "." || part === "..")) {
+      entry.autodrain();
+      throw new Error("В архиве обнаружен недопустимый путь.");
+    }
+    count += 1;
+    if (count > 2000) { entry.autodrain(); throw new Error("В архиве слишком много файлов."); }
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of entry) {
+      size += chunk.length;
+      total += chunk.length;
+      if (size > MAX_DOWNLOAD_BYTES || total > MAX_DOWNLOAD_BYTES) throw new Error("Распакованный архив превышает 500 МБ.");
+      chunks.push(chunk);
+    }
+    const target = path.resolve(destination, relative);
+    if (!target.startsWith(path.resolve(destination) + path.sep)) throw new Error("Путь файла выходит за пределы архива.");
+    await directory.mkdir(path.dirname(target), { recursive: true });
+    await directory.writeFile(target, Buffer.concat(chunks), { flag: "wx" });
+  }
+}
+
+async function importPublicAsset(sourceUrl, workDir, log) {
+  const parsed = await validatePublicUrl(sourceUrl);
+  const ext = path.extname(parsed.pathname).toLowerCase();
+  let assetUrl = sourceUrl;
+  let title = path.basename(parsed.pathname).replace(/\.[^.]+$/, "") || "3D model";
+  let sourceHost = parsed.hostname.replace(/^www\./, "");
+  if (!MODEL_EXTENSIONS.has(ext)) {
+    log("Открываем общедоступную страницу источника…");
+    const page = await fetchPublicResource(sourceUrl, MAX_PAGE_BYTES);
+    if (!page.contentType.includes("text/html") && !/^\s*</.test(page.data.toString("utf8", 0, 200))) {
+      throw new Error("Это не HTML-страница модели и не прямая ссылка на .glb, .gltf или .zip.");
+    }
+    const html = page.data.toString("utf8");
+    title = pageTitle(html, title);
+    const candidates = findModelLinks(html, page.url || sourceUrl);
+    if (!candidates.length) throw new Error("На публичной странице не найдена прямая ссылка на .glb, .gltf или .zip. Если сайт требует вход, оплату или JavaScript-сессию, такой импорт пока не поддерживается.");
+    let lastError = null;
+    let downloaded = null;
+    for (const candidate of candidates) {
+      try {
+        log("Проверяем открытый файл модели: " + new URL(candidate).hostname);
+        downloaded = await fetchPublicResource(candidate, MAX_DOWNLOAD_BYTES);
+        assetUrl = downloaded.url;
+        break;
+      } catch (error) { lastError = error; }
+    }
+    if (!downloaded) throw lastError || new Error("Не удалось загрузить файл модели.");
+    const assetExt = path.extname(new URL(assetUrl).pathname).toLowerCase();
+    if (!MODEL_EXTENSIONS.has(assetExt)) throw new Error("Найденный ресурс имеет неподдерживаемый формат.");
+    await saveAndPrepareAsset(downloaded.data, assetExt, workDir, title, log);
+  } else {
+    log("Загружаем общедоступный файл модели…");
+    const downloaded = await fetchPublicResource(sourceUrl, MAX_DOWNLOAD_BYTES);
+    assetUrl = downloaded.url;
+    await saveAndPrepareAsset(downloaded.data, ext, workDir, title, log);
+  }
+  const modelFiles = [];
+  async function walk(dir) {
+    for (const item of await fs.readdir(dir, { withFileTypes: true })) {
+      const full = path.join(dir, item.name);
+      if (item.isDirectory()) await walk(full);
+      else if ([".glb", ".gltf"].includes(path.extname(item.name).toLowerCase())) modelFiles.push(full);
+    }
+  }
+  await walk(workDir);
+  if (!modelFiles.length) throw new Error("В загруженном архиве не найден файл .glb или .gltf.");
+  const modelPath = modelFiles.find((item) => item.toLowerCase().endsWith(".glb")) || modelFiles[0];
+  const relative = path.relative(workDir, modelPath).split(path.sep).join("/");
+  return { directory: workDir, model_file: relative, name: title, author: "Не указан источником", source_url: sourceUrl, asset_url: assetUrl, source_host: sourceHost };
+}
+
+async function saveAndPrepareAsset(data, ext, workDir, title, log) {
+  if (ext === ".zip") {
+    log("Распаковываем публичный ZIP-архив и проверяем структуру файлов…");
+    await extractZipSafely(data, workDir);
+  } else {
+    const safeName = (path.basename(title).replace(/[^a-z0-9а-яё_-]+/gi, "-").slice(0, 60) || "model") + ext;
+    await fs.writeFile(path.join(workDir, safeName), data, { flag: "wx" });
+  }
+}
+
+
+
 app.post("/api/import", async (req, res) => {
-  let uid;
   const sourceUrl = String(req.body?.url || "").trim();
-  try { uid = extractSketchfabUid(sourceUrl); }
-  catch (error) { return res.status(400).json({ error: error.message }); }
+  let sketchfabUid = null;
+  try { sketchfabUid = extractSketchfabUid(sourceUrl); } catch { /* Other public sources use the generic resolver. */ }
 
   res.status(200);
   res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
@@ -251,30 +438,37 @@ app.post("/api/import", async (req, res) => {
 
   let disconnected = false;
   res.on("close", () => { if (!res.writableEnded) disconnected = true; });
-
   const log = (message, level = "info") => {
     if (!disconnected) sendEvent(res, { type: "log", message, level });
   };
-
   let workDir = null;
   let finalDir = null;
   try {
-    log("Ссылка проверена · Sketchfab UID " + uid);
-    log("Проверяем публичные сведения и лицензию модели…");
-    const metadata = await readModelMetadata(uid);
-    log("Подготовка локального загрузчика без API-токена…");
-
+    if (!sourceUrl) throw new Error("Вставь ссылку на публичную страницу или файл модели.");
     await fs.mkdir(IMPORT_DIR, { recursive: true });
     workDir = await fs.mkdtemp(path.join(os.tmpdir(), "model-lab-import-"));
-    const outputRoot = path.join(workDir, "output");
-    await fs.mkdir(outputRoot, { recursive: true });
-
-    const imported = await runImporter(
-      sourceUrl,
-      outputRoot,
-      (message) => log(describeProgress(message)),
-      (message) => log(message, "system")
-    );
+    let imported;
+    let metadata = {};
+    let folder;
+    if (sketchfabUid) {
+      log("Определён источник: Sketchfab · сохраняем существующий загрузчик.");
+      log("Проверяем публичные сведения модели…");
+      metadata = await readModelMetadata(sketchfabUid);
+      const outputRoot = path.join(workDir, "output");
+      await fs.mkdir(outputRoot, { recursive: true });
+      imported = await runImporter(
+        sourceUrl, outputRoot,
+        (message) => log(describeProgress(message)),
+        (message) => log(message, "system")
+      );
+      folder = sketchfabUid + "-" + crypto.randomBytes(4).toString("hex");
+    } else {
+      log("Определён универсальный режим импорта · без API и учётной записи.");
+      imported = await importPublicAsset(sourceUrl, workDir, (message) => log(message));
+      folder = "generic-" + crypto.randomBytes(4).toString("hex");
+      metadata = { name: imported.name, author: imported.author, license: "" };
+      log("Источник: " + imported.source_host, "success");
+    }
 
     if (disconnected) return;
     const sourceDir = path.resolve(imported.directory);
@@ -286,22 +480,22 @@ app.post("/api/import", async (req, res) => {
     if (!sourceModel.startsWith(sourceDir + path.sep)) throw new Error("Путь к модели выходит за пределы каталога импорта.");
     await fs.access(sourceModel);
 
-    const folder = uid + "-" + crypto.randomBytes(4).toString("hex");
     finalDir = path.join(IMPORT_DIR, folder);
     await fs.cp(sourceDir, finalDir, { recursive: true, errorOnExist: true, force: false });
-
     const modelName = metadata.name || imported.name || path.parse(modelRelative).name;
     const author = metadata.author || imported.author || "Неизвестный автор";
-    const license = metadata.license || "Проверь лицензию на странице модели";
+    const license = metadata.license || "Не указана источником · проверь условия использования";
+    const isSketchfab = Boolean(sketchfabUid);
+    const sourceLabel = isSketchfab ? "Sketchfab" : (imported.source_host || "внешнего источника");
     const model = {
       id: "import-" + folder,
       name: modelName,
-      subtitle: "Импортировано из Sketchfab",
+      subtitle: "Импортировано из " + sourceLabel,
       url: "/models/imported/" + folder + "/" + modelRelative.split("/").map(encodeURIComponent).join("/"),
       author,
       license,
-      credit: "Источник: Sketchfab. Автор: " + author + ". Лицензия: " + license + ".",
-      source: "https://sketchfab.com/3d-models/" + uid,
+      credit: "Источник: " + sourceLabel + ". Автор: " + author + ". Лицензия: " + license + ".",
+      source: sourceUrl,
       normalize: true
     };
     await fs.writeFile(path.join(finalDir, "model.json"), JSON.stringify(model, null, 2));
