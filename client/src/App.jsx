@@ -85,7 +85,7 @@ useEffect(()=>{
  const modelUrl=(API||"").replace(/\/$/,"")+"/models/airbus_a320_s7_airlines.glb";
  const toHeading=(degrees)=>Cesium.Math.toRadians(Number.isFinite(degrees)?degrees:0);
  const AIRCRAFT_MATRIX_SCALE=0.05;
- const AIRCRAFT_HEADING_OFFSET_DEG=90;
+ const AIRCRAFT_HEADING_OFFSET_DEG=270;
  const buildMatrix=(flight,lon,lat,height,heading)=>{
   const position=Cesium.Cartesian3.fromDegrees(lon,lat,height);
   const correctedHeading=Number(heading||0)+AIRCRAFT_HEADING_OFFSET_DEG;
