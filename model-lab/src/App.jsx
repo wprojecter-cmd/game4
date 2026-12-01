@@ -294,19 +294,40 @@ export default function App() {
     if (!selectedFile || uploadingFile) return;
     setUploadingFile(true);
     setError("");
+    const sessionId = crypto.randomUUID();
+    const chunkSize = 512 * 1024;
+    const totalChunks = Math.ceil(selectedFile.size / chunkSize);
     addTerminalLine("$ model-import --file " + selectedFile.name, "command");
-    addTerminalLine("Отправляем файл в локальный импортёр…");
+    addTerminalLine("Загружаем файл частями по 512 КБ…");
     try {
-      const response = await fetch("/api/import/upload", {
+      for (let index = 0; index < totalChunks; index++) {
+        const chunk = selectedFile.slice(index * chunkSize, Math.min(selectedFile.size, (index + 1) * chunkSize));
+        const response = await fetch("/api/import/upload/chunk", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "X-Upload-Id": sessionId,
+            "X-Chunk-Index": String(index),
+            "X-File-Name": encodeURIComponent(selectedFile.name)
+          },
+          body: chunk
+        });
+        if (!response.ok) {
+          const payload = await response.json().catch(() => ({}));
+          throw new Error(payload.error || "Ошибка передачи части " + (index + 1) + " из " + totalChunks + " (HTTP " + response.status + ").");
+        }
+        if ((index + 1) % 10 === 0 || index + 1 === totalChunks) {
+          addTerminalLine("Передано частей: " + (index + 1) + "/" + totalChunks);
+        }
+      }
+      addTerminalLine("Все части переданы · собираем ZIP на сервере…");
+      const response = await fetch("/api/import/upload/complete", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/octet-stream",
-          "X-File-Name": encodeURIComponent(selectedFile.name)
-        },
-        body: selectedFile
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, totalChunks })
       });
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok || !payload.model) throw new Error(payload.error || "Ошибка загрузки файла.");
+      if (!response.ok || !payload.model) throw new Error(payload.error || "Не удалось завершить загрузку (HTTP " + response.status + ").");
       const imported = payload.model;
       setModels((current) => [...current.filter((m) => m.id !== imported.id), imported]);
       setActive(imported.id);
