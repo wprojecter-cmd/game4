@@ -625,42 +625,28 @@ app.post("/api/import", async (req, res) => {
 });
 
 
-app.post("/api/import/upload", express.raw({ type: "application/octet-stream", limit: "500mb" }), async (req, res) => {
-  let workDir = null;
+async function processUploadedModel(data, originalName) {
+  const ext = path.extname(originalName).toLowerCase();
+  if (![".glb", ".gltf", ".zip"].includes(ext)) throw new Error("Поддерживаются только файлы GLB, GLTF и ZIP.");
+  if (!Buffer.isBuffer(data) || data.length === 0) throw new Error("Файл пуст или не был передан.");
+  if (data.length > MAX_DOWNLOAD_BYTES) throw new Error("Файл превышает лимит 500 МБ.");
+  const title = path.basename(originalName, ext).replace(/[^a-z0-9а-яё _-]+/gi, "").trim().slice(0, 100) || "3D model";
+  const workDir = await fs.mkdtemp(path.join(os.tmpdir(), "model-lab-upload-"));
   let finalDir = null;
   try {
-    const originalName = decodeURIComponent(String(req.headers["x-file-name"] || "model").slice(0, 240));
-    const ext = path.extname(originalName).toLowerCase();
-    if (![".glb", ".gltf", ".zip"].includes(ext)) {
-      return res.status(400).json({ error: "Поддерживаются только файлы GLB, GLTF и ZIP." });
-    }
-    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
-      return res.status(400).json({ error: "Файл пуст или не был передан." });
-    }
-    const title = path.basename(originalName, ext).replace(/[^a-z0-9а-яё _-]+/gi, "").trim().slice(0, 100) || "3D model";
-    await fs.mkdir(IMPORT_DIR, { recursive: true });
-    workDir = await fs.mkdtemp(path.join(os.tmpdir(), "model-lab-upload-"));
-
     if (ext === ".zip") {
-      if (req.body.length < 4 || req.body[0] !== 0x50 || req.body[1] !== 0x4b) {
-        throw new Error("Файл с расширением ZIP не похож на ZIP-архив.");
-      }
-      await extractZipSafely(req.body, workDir);
+      if (data.length < 4 || data[0] !== 0x50 || data[1] !== 0x4b) throw new Error("Файл с расширением ZIP не похож на ZIP-архив.");
+      await extractZipSafely(data, workDir);
     } else if (ext === ".glb") {
-      if (req.body.length < 12 || req.body.toString("ascii", 0, 4) !== "glTF") {
-        throw new Error("Файл не содержит корректную сигнатуру GLB.");
-      }
-      await fs.writeFile(path.join(workDir, "model.glb"), req.body, { flag: "wx" });
+      if (data.length < 12 || data.toString("ascii", 0, 4) !== "glTF") throw new Error("Файл не содержит корректную сигнатуру GLB.");
+      await fs.writeFile(path.join(workDir, "model.glb"), data, { flag: "wx" });
     } else {
       let document;
-      try { document = JSON.parse(req.body.toString("utf8")); }
+      try { document = JSON.parse(data.toString("utf8")); }
       catch { throw new Error("Файл GLTF содержит некорректный JSON."); }
-      if (document.asset?.version !== "2.0" && !String(document.asset?.version || "").startsWith("1.")) {
-        throw new Error("Не удалось распознать структуру glTF.");
-      }
-      await fs.writeFile(path.join(workDir, "model.gltf"), req.body, { flag: "wx" });
+      if (document.asset?.version !== "2.0" && !String(document.asset?.version || "").startsWith("1.")) throw new Error("Не удалось распознать структуру glTF.");
+      await fs.writeFile(path.join(workDir, "model.gltf"), data, { flag: "wx" });
     }
-
     const modelFiles = [];
     async function walk(dir) {
       for (const item of await fs.readdir(dir, { withFileTypes: true })) {
@@ -675,8 +661,8 @@ app.post("/api/import/upload", express.raw({ type: "application/octet-stream", l
     const relative = path.relative(workDir, modelPath).split(path.sep).join("/");
     const folder = "upload-" + crypto.randomBytes(8).toString("hex");
     finalDir = path.join(IMPORT_DIR, folder);
+    await fs.mkdir(IMPORT_DIR, { recursive: true });
     await fs.cp(workDir, finalDir, { recursive: true, errorOnExist: true, force: false });
-
     const model = {
       id: "import-" + folder,
       name: title,
@@ -689,12 +675,62 @@ app.post("/api/import/upload", express.raw({ type: "application/octet-stream", l
       normalize: true
     };
     await fs.writeFile(path.join(finalDir, "model.json"), JSON.stringify(model, null, 2));
-    res.json({ ok: true, model });
+    return model;
   } catch (error) {
     if (finalDir) await fs.rm(finalDir, { recursive: true, force: true }).catch(() => {});
-    res.status(400).json({ error: error.message || "Не удалось импортировать файл." });
+    throw error;
   } finally {
-    if (workDir) await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+const uploadSessions = new Map();
+const CHUNK_LIMIT = 512 * 1024;
+app.post("/api/import/upload/chunk", express.raw({ type: "application/octet-stream", limit: "600kb" }), async (req, res) => {
+  let directory;
+  try {
+    const session = String(req.headers["x-upload-id"] || "");
+    const index = Number(req.headers["x-chunk-index"]);
+    const fileName = decodeURIComponent(String(req.headers["x-file-name"] || "model").slice(0, 240));
+    if (!/^[a-f0-9-]{36}$/i.test(session) || !Number.isSafeInteger(index) || index < 0) return res.status(400).json({ error: "Некорректные параметры части файла." });
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0 || req.body.length > CHUNK_LIMIT) return res.status(400).json({ error: "Пустая или слишком большая часть файла." });
+    const ext = path.extname(fileName).toLowerCase();
+    if (![".glb", ".gltf", ".zip"].includes(ext)) return res.status(400).json({ error: "Поддерживаются только GLB, GLTF и ZIP." });
+    directory = path.join(os.tmpdir(), "model-lab-chunks-" + session);
+    await fs.mkdir(directory, { recursive: true });
+    const existing = uploadSessions.get(session);
+    if (existing && existing.fileName !== fileName) return res.status(409).json({ error: "Имя файла не совпадает между частями." });
+    uploadSessions.set(session, { fileName, directory, touchedAt: Date.now() });
+    await fs.writeFile(path.join(directory, String(index).padStart(8, "0") + ".part"), req.body, { flag: "wx" });
+    res.json({ ok: true, index });
+  } catch (error) {
+    res.status(400).json({ error: error.message || "Не удалось принять часть файла." });
+  }
+});
+
+app.post("/api/import/upload/complete", async (req, res) => {
+  const session = String(req.body?.sessionId || "");
+  const totalChunks = Number(req.body?.totalChunks);
+  const entry = uploadSessions.get(session);
+  if (!/^[a-f0-9-]{36}$/i.test(session) || !entry || !Number.isSafeInteger(totalChunks) || totalChunks < 1 || totalChunks > 1000) {
+    return res.status(400).json({ error: "Сессия загрузки не найдена или параметры неверны." });
+  }
+  try {
+    const chunks = [];
+    let total = 0;
+    for (let i = 0; i < totalChunks; i++) {
+      const part = await fs.readFile(path.join(entry.directory, String(i).padStart(8, "0") + ".part"));
+      total += part.length;
+      if (total > MAX_DOWNLOAD_BYTES) throw new Error("Файл превышает лимит 500 МБ.");
+      chunks.push(part);
+    }
+    const model = await processUploadedModel(Buffer.concat(chunks, total), entry.fileName);
+    res.json({ ok: true, model });
+  } catch (error) {
+    res.status(400).json({ error: error.message || "Не удалось собрать загруженный файл." });
+  } finally {
+    uploadSessions.delete(session);
+    await fs.rm(entry.directory, { recursive: true, force: true }).catch(() => {});
   }
 });
 
