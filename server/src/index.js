@@ -7,6 +7,7 @@ import rateLimit from "express-rate-limit";
 import authRoutes from "./routes/auth.js";
 import robloxRoutes from "./routes/roblox.js";
 import radarRoutes from "./routes/radar.js";
+import deviceActivationRoutes from "./routes/deviceActivation.js";
 
 const app = express();
 app.set("trust proxy", 1);
@@ -18,6 +19,7 @@ app.get("/health", (_req,res)=>res.json({ok:true,service:"my-subscribers-api",da
 app.use("/api/auth", authRoutes);
 app.use("/api/roblox", robloxRoutes);
 app.use("/api/radar", radarRoutes);
+app.use("/api/device-activation", deviceActivationRoutes);
 app.use((err,_req,res,_next)=>{ console.error(err); res.status(500).json({message:"Внутренняя ошибка сервера."}); });
 
 const port = process.env.PORT || 10000;
