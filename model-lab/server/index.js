@@ -314,8 +314,8 @@ function findModelLinks(html, pageUrl) {
   const source = htmlText(html);
   const found = new Set();
   const patterns = [
-    /(?:href|src|content)\\s*=\\s*["']([^"']+)["']/gi,
-    /https?:\\?\\?\\?\/\/[^"'\\s<>]+/gi
+    /(?:href|src|content)\s*=\s*["']([^"']+)["']/gi,
+    /https?:\/\/[^"'\s<>]+/gi
   ];
   for (const pattern of patterns) {
     let match;
