@@ -385,14 +385,20 @@ function extractRenderHubCandidates(html, pageUrl) {
           /download|file|asset/i.test(url.pathname))) candidates.add(url.toString());
     } catch { /* Ignore malformed candidates. */ }
   };
-  const tags = source.match(/<(?:a|button|form)[^>]*>/gi) || [];
+  const anchors = source.match(/<a\b[^>]*>[\s\S]*?<\/a>/gi) || [];
+  for (const anchor of anchors) {
+    if (!/download|download-item|download_item/i.test(anchor)) continue;
+    const href = anchor.match(/(?:href|data-href|data-url|data-download-url|data-file-url)=["']([^"']+)["']/i);
+    if (href) add(href[1]);
+  }
+  const tags = source.match(/<(?:button|form)[^>]*>/gi) || [];
   for (const tag of tags) {
     if (!/download|download-item|download_item/i.test(tag)) continue;
     const href = tag.match(/(?:href|action|data-href|data-url|data-download-url|data-file-url)=["']([^"']+)["']/i);
     if (href) add(href[1]);
   }
   const patterns = [
-    /["'](?:downloadUrl|download_url|fileUrl|file_url|assetUrl|asset_url)["']\\s*:\\s*["']([^"']+)["']/gi,
+    /["'](?:downloadUrl|download_url|fileUrl|file_url|assetUrl|asset_url)["']\s*:\s*["']([^"']+)["']/gi,
     /(?:href|data-href|data-url|data-download-url)=["']([^"']*(?:download|file)[^"']*)["']/gi
   ];
   for (const pattern of patterns) {
@@ -403,7 +409,7 @@ function extractRenderHubCandidates(html, pageUrl) {
 }
 
 function inferAssetExtension(url, contentType, contentDisposition = "") {
-  const dispositionName = contentDisposition.match(/filename\\*?=(?:UTF-8''|["']?)([^;"']+)/i)?.[1] || "";
+  const dispositionName = contentDisposition.match(/filename\*?=(?:UTF-8''|["']?)([^;"']+)/i)?.[1] || "";
   for (const candidate of [path.extname(new URL(url).pathname), path.extname(dispositionName)]) {
     const ext = candidate.toLowerCase();
     if ([".glb", ".gltf", ".zip", ".fbx", ".obj", ".rar", ".7z"].includes(ext)) return ext;
