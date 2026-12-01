@@ -624,6 +624,80 @@ app.post("/api/import", async (req, res) => {
   }
 });
 
+
+app.post("/api/import/upload", express.raw({ type: "application/octet-stream", limit: "500mb" }), async (req, res) => {
+  let workDir = null;
+  let finalDir = null;
+  try {
+    const originalName = decodeURIComponent(String(req.headers["x-file-name"] || "model").slice(0, 240));
+    const ext = path.extname(originalName).toLowerCase();
+    if (![".glb", ".gltf", ".zip"].includes(ext)) {
+      return res.status(400).json({ error: "Поддерживаются только файлы GLB, GLTF и ZIP." });
+    }
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+      return res.status(400).json({ error: "Файл пуст или не был передан." });
+    }
+    const title = path.basename(originalName, ext).replace(/[^a-z0-9а-яё _-]+/gi, "").trim().slice(0, 100) || "3D model";
+    await fs.mkdir(IMPORT_DIR, { recursive: true });
+    workDir = await fs.mkdtemp(path.join(os.tmpdir(), "model-lab-upload-"));
+
+    if (ext === ".zip") {
+      if (req.body.length < 4 || req.body[0] !== 0x50 || req.body[1] !== 0x4b) {
+        throw new Error("Файл с расширением ZIP не похож на ZIP-архив.");
+      }
+      await extractZipSafely(req.body, workDir);
+    } else if (ext === ".glb") {
+      if (req.body.length < 12 || req.body.toString("ascii", 0, 4) !== "glTF") {
+        throw new Error("Файл не содержит корректную сигнатуру GLB.");
+      }
+      await fs.writeFile(path.join(workDir, "model.glb"), req.body, { flag: "wx" });
+    } else {
+      let document;
+      try { document = JSON.parse(req.body.toString("utf8")); }
+      catch { throw new Error("Файл GLTF содержит некорректный JSON."); }
+      if (document.asset?.version !== "2.0" && !String(document.asset?.version || "").startsWith("1.")) {
+        throw new Error("Не удалось распознать структуру glTF.");
+      }
+      await fs.writeFile(path.join(workDir, "model.gltf"), req.body, { flag: "wx" });
+    }
+
+    const modelFiles = [];
+    async function walk(dir) {
+      for (const item of await fs.readdir(dir, { withFileTypes: true })) {
+        const full = path.join(dir, item.name);
+        if (item.isDirectory()) await walk(full);
+        else if ([".glb", ".gltf"].includes(path.extname(item.name).toLowerCase())) modelFiles.push(full);
+      }
+    }
+    await walk(workDir);
+    if (!modelFiles.length) throw new Error("В ZIP-архиве не найден файл GLB или GLTF.");
+    const modelPath = modelFiles.find((file) => file.toLowerCase().endsWith(".glb")) || modelFiles[0];
+    const relative = path.relative(workDir, modelPath).split(path.sep).join("/");
+    const folder = "upload-" + crypto.randomBytes(8).toString("hex");
+    finalDir = path.join(IMPORT_DIR, folder);
+    await fs.cp(workDir, finalDir, { recursive: true, errorOnExist: true, force: false });
+
+    const model = {
+      id: "import-" + folder,
+      name: title,
+      subtitle: "Импортировано с устройства",
+      url: "/models/imported/" + folder + "/" + relative.split("/").map(encodeURIComponent).join("/"),
+      author: "Пользовательская загрузка",
+      license: "Не указана · проверь условия использования",
+      credit: "Файл загружен вручную. Укажи автора и проверь лицензию перед использованием.",
+      source: "",
+      normalize: true
+    };
+    await fs.writeFile(path.join(finalDir, "model.json"), JSON.stringify(model, null, 2));
+    res.json({ ok: true, model });
+  } catch (error) {
+    if (finalDir) await fs.rm(finalDir, { recursive: true, force: true }).catch(() => {});
+    res.status(400).json({ error: error.message || "Не удалось импортировать файл." });
+  } finally {
+    if (workDir) await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
 app.use("/models", express.static(path.join(PUBLIC_DIR, "models")));
 app.use(express.static(DIST_DIR));
 app.get("*", async (_req, res, next) => {
