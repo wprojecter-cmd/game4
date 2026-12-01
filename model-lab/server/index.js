@@ -306,7 +306,7 @@ async function fetchPublicResource(rawUrl, maxBytes) {
       chunks.push(Buffer.from(chunk));
     }
     const data = Buffer.concat(chunks, received);
-    return { data, url: response.url || current, contentType: response.headers.get("content-type") || "" };
+    return { data, url: response.url || current, contentType: response.headers.get("content-type") || "", contentDisposition: response.headers.get("content-disposition") || "" };
   }
   throw new Error("Слишком много перенаправлений источника.");
 }
@@ -373,6 +373,48 @@ async function extractZipSafely(buffer, destination) {
   }
 }
 
+
+function extractRenderHubCandidates(html, pageUrl) {
+  const source = htmlText(html);
+  const candidates = new Set(findModelLinks(source, pageUrl));
+  const add = (raw) => {
+    if (!raw) return;
+    try {
+      const url = new URL(String(raw).replace(/\\u0026/g, "&").replace(/\\\//g, "/"), pageUrl);
+      if (url.protocol === "https:" && (url.hostname === "renderhub.com" || url.hostname.endsWith(".renderhub.com") ||
+          /download|file|asset/i.test(url.pathname))) candidates.add(url.toString());
+    } catch { /* Ignore malformed candidates. */ }
+  };
+  const tags = source.match(/<(?:a|button|form)[^>]*>/gi) || [];
+  for (const tag of tags) {
+    if (!/download|download-item|download_item/i.test(tag)) continue;
+    const href = tag.match(/(?:href|action|data-href|data-url|data-download-url|data-file-url)=["']([^"']+)["']/i);
+    if (href) add(href[1]);
+  }
+  const patterns = [
+    /["'](?:downloadUrl|download_url|fileUrl|file_url|assetUrl|asset_url)["']\\s*:\\s*["']([^"']+)["']/gi,
+    /(?:href|data-href|data-url|data-download-url)=["']([^"']*(?:download|file)[^"']*)["']/gi
+  ];
+  for (const pattern of patterns) {
+    let match;
+    while ((match = pattern.exec(source))) add(match[1]);
+  }
+  return [...candidates].slice(0, 40);
+}
+
+function inferAssetExtension(url, contentType, contentDisposition = "") {
+  const dispositionName = contentDisposition.match(/filename\\*?=(?:UTF-8''|["']?)([^;"']+)/i)?.[1] || "";
+  for (const candidate of [path.extname(new URL(url).pathname), path.extname(dispositionName)]) {
+    const ext = candidate.toLowerCase();
+    if ([".glb", ".gltf", ".zip", ".fbx", ".obj", ".rar", ".7z"].includes(ext)) return ext;
+  }
+  const type = String(contentType).toLowerCase();
+  if (type.includes("model/gltf-binary")) return ".glb";
+  if (type.includes("model/gltf+json")) return ".gltf";
+  if (type.includes("zip") || type.includes("compressed")) return ".zip";
+  return "";
+}
+
 async function importPublicAsset(sourceUrl, workDir, log) {
   const parsed = await validatePublicUrl(sourceUrl);
   const ext = path.extname(parsed.pathname).toLowerCase();
@@ -380,28 +422,46 @@ async function importPublicAsset(sourceUrl, workDir, log) {
   let title = path.basename(parsed.pathname).replace(/\.[^.]+$/, "") || "3D model";
   let sourceHost = parsed.hostname.replace(/^www\./, "");
   if (!MODEL_EXTENSIONS.has(ext)) {
-    log("Открываем общедоступную страницу источника…");
+    const isRenderHub = parsed.hostname === "renderhub.com" || parsed.hostname.endsWith(".renderhub.com");
+    const listingPath = /^\/(?:free-3d-models|3d-models|glb-3d-models|fbx-3d-models|obj-3d-models)(?:\/|$)/i.test(parsed.pathname);
+    if (isRenderHub && listingPath) throw new Error("Для RenderHub пришли ссылку на страницу конкретной модели, а не на каталог.");
+    log(isRenderHub ? "Источник распознан: RenderHub · ищем открытый файл модели…" : "Открываем общедоступную страницу источника…");
     const page = await fetchPublicResource(sourceUrl, MAX_PAGE_BYTES);
     if (!page.contentType.includes("text/html") && !/^\s*</.test(page.data.toString("utf8", 0, 200))) {
-      throw new Error("Это не HTML-страница модели и не прямая ссылка на .glb, .gltf или .zip.");
+      throw new Error("Это не HTML-страница модели и не прямая ссылка на поддерживаемый файл.");
     }
     const html = page.data.toString("utf8");
     title = pageTitle(html, title);
-    const candidates = findModelLinks(html, page.url || sourceUrl);
-    if (!candidates.length) throw new Error("На публичной странице не найдена прямая ссылка на .glb, .gltf или .zip. Если сайт требует вход, оплату или JavaScript-сессию, такой импорт пока не поддерживается.");
+    const candidates = isRenderHub
+      ? extractRenderHubCandidates(html, page.url || sourceUrl)
+      : findModelLinks(html, page.url || sourceUrl);
+    if (!candidates.length) throw new Error(isRenderHub
+      ? "RenderHub не показал публичную ссылку на файл. Возможно, бесплатная загрузка требует входа в аккаунт."
+      : "На публичной странице не найдена прямая ссылка на .glb, .gltf или .zip. Если сайт требует вход, оплату или JavaScript-сессию, такой импорт пока не поддерживается.");
     let lastError = null;
     let downloaded = null;
+    let assetExt = "";
     for (const candidate of candidates) {
       try {
-        log("Проверяем открытый файл модели: " + new URL(candidate).hostname);
-        downloaded = await fetchPublicResource(candidate, MAX_DOWNLOAD_BYTES);
-        assetUrl = downloaded.url;
+        log("Проверяем общедоступную ссылку: " + new URL(candidate).hostname);
+        const attempt = await fetchPublicResource(candidate, MAX_DOWNLOAD_BYTES);
+        const responseLooksHtml = attempt.contentType.includes("text/html") ||
+          /^\s*<(?:!doctype|html|head|body)/i.test(attempt.data.toString("utf8", 0, 300));
+        if (responseLooksHtml) throw new Error("Ссылка ведёт на HTML-страницу (возможно, требуется вход или подтверждение загрузки).");
+        const candidateExt = inferAssetExtension(attempt.url || candidate, attempt.contentType, attempt.contentDisposition);
+        if (![".glb", ".gltf", ".zip"].includes(candidateExt)) {
+          throw new Error("Найден файл формата " + (candidateExt || "неизвестного типа") + "; пока поддерживаются только GLB, GLTF и ZIP с этими форматами.");
+        }
+        downloaded = attempt;
+        assetUrl = attempt.url || candidate;
+        assetExt = candidateExt;
         break;
       } catch (error) { lastError = error; }
     }
-    if (!downloaded) throw lastError || new Error("Не удалось загрузить файл модели.");
-    const assetExt = path.extname(new URL(assetUrl).pathname).toLowerCase();
-    if (!MODEL_EXTENSIONS.has(assetExt)) throw new Error("Найденный ресурс имеет неподдерживаемый формат.");
+    if (!downloaded) {
+      if (isRenderHub) throw new Error("Не удалось получить общедоступный файл RenderHub. Если кнопка Download Item требует авторизацию или подтверждение аккаунта, импорт без входа не сможет продолжить. Деталь: " + (lastError?.message || "ссылка недоступна"));
+      throw lastError || new Error("Не удалось загрузить файл модели.");
+    }
     await saveAndPrepareAsset(downloaded.data, assetExt, workDir, title, log);
   } else {
     log("Загружаем общедоступный файл модели…");
