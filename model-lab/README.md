@@ -17,8 +17,9 @@ The dev command starts the Vite UI and the local Node API together. The API list
 Paste a public model-page URL or a direct file URL into the importer.
 
 - **Sketchfab** keeps its existing dedicated public-viewer importer.
-- Other public pages are inspected for directly linked `.glb`, `.gltf`, or `.zip` assets. This may work with Poly Haven, Smithsonian 3D, CGTrader, RenderHub, and other sites when a public downloadable file is exposed in the page.
-- Direct HTTPS links to `.glb`, `.gltf`, and `.zip` files are supported.
+- **RenderHub** has a dedicated page adapter that checks public product-page download links and embedded download metadata. It does not sign in or bypass account prompts.
+- Other public pages are inspected for directly linked `.glb`, `.gltf`, or `.zip` assets. This may work with Poly Haven, Smithsonian 3D, CGTrader, and other sites when a public downloadable file is exposed in the page.
+- Direct HTTPS links to `.glb`, `.gltf`, and `.zip` files are supported. RenderHub listings can advertise FBX/OBJ as well, but those formats are not converted by the current Model Lab pipeline; choose a GLB/GLTF download or a ZIP containing one.
 - ZIP archives are unpacked while preserving relative texture and buffer files. The importer selects a GLB when present, otherwise a GLTF.
 - The generic importer does not use provider APIs, account login, paywalls, CAPTCHAs, or access-control bypasses.
 
