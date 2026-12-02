@@ -8,7 +8,8 @@
     "https://www.renderhub.com/*",
     "https://renderhub.com/*",
     "https://renderhub.s3.amazonaws.com/*",
-    "http://localhost:4174/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*",
     "http://127.0.0.1:4174/*",
     "https://*.app.github.dev/*",
     "https://*.onrender.com/*"
@@ -19,7 +20,8 @@
       "matches": [
         "https://www.renderhub.com/*",
         "https://renderhub.com/*",
-        "http://localhost:4174/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*",
         "http://127.0.0.1:4174/*",
         "https://*.app.github.dev/*",
         "https://*.onrender.com/*"
