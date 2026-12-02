@@ -393,7 +393,7 @@ async function extractZipSafely(buffer, destination) {
     for await (const chunk of entry) {
       size += chunk.length;
       total += chunk.length;
-      if (size > MAX_DOWNLOAD_BYTES || total > MAX_DOWNLOAD_BYTES) throw new Error("Распакованный архив превышает 500 МБ.");
+      if (size > MAX_EXTRACTED_BYTES || total > MAX_EXTRACTED_BYTES) throw new Error("Распакованный архив превышает 1 ГБ.");
       chunks.push(chunk);
     }
     const target = path.resolve(destination, relative);
@@ -758,23 +758,108 @@ app.post("/api/import/upload/chunk", express.raw({ type: "application/octet-stre
   }
 });
 
+async function processUploadedModelFile(filePath, originalName) {
+  const ext = path.extname(originalName).toLowerCase();
+  if (![".glb", ".gltf", ".zip"].includes(ext)) throw new Error("Поддерживаются только GLB, GLTF и ZIP.");
+  const stat = await fs.stat(filePath);
+  if (!stat.size) throw new Error("Файл пуст или не был передан.");
+  if (stat.size > MAX_DOWNLOAD_BYTES) throw new Error("Файл превышает лимит 750 МБ.");
+  if (ext !== ".zip") {
+    const data = await fs.readFile(filePath);
+    return processUploadedModel(data, originalName);
+  }
+
+  const title = path.basename(originalName, ext).replace(/[^a-z0-9а-яё _-]+/gi, "").trim().slice(0, 100) || "3D model";
+  const workDir = await fs.mkdtemp(path.join(os.tmpdir(), "model-lab-stream-upload-"));
+  let finalDir = null;
+  try {
+    if (stat.size < 4) throw new Error("ZIP-архив слишком мал.");
+    const unzipper = (await import("unzipper")).default;
+    const archive = await unzipper.Open.file(filePath);
+    if (archive.files.length > 2000) throw new Error("В архиве слишком много файлов.");
+    let totalExtracted = 0;
+
+    for (const entry of archive.files) {
+      if (entry.type === "Directory") continue;
+      const relative = String(entry.path || "").replace(/\\\\/g, "/");
+      if (!relative || relative.startsWith("/") || /^[a-zA-Z]:/.test(relative) ||
+          relative.split("/").some((part) => !part || part === "." || part === "..")) {
+        throw new Error("В архиве обнаружен недопустимый путь.");
+      }
+      const target = path.resolve(workDir, relative);
+      if (!target.startsWith(path.resolve(workDir) + path.sep)) throw new Error("Путь файла выходит за пределы архива.");
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      const output = await fs.open(target, "wx");
+      try {
+        for await (const chunk of entry.stream()) {
+          totalExtracted += chunk.length;
+          if (totalExtracted > MAX_EXTRACTED_BYTES) throw new Error("Распакованный архив превышает 1 ГБ.");
+          await output.write(chunk);
+        }
+      } finally {
+        await output.close();
+      }
+    }
+
+    const modelFiles = [];
+    async function walk(dir) {
+      for (const item of await fs.readdir(dir, { withFileTypes: true })) {
+        const full = path.join(dir, item.name);
+        if (item.isDirectory()) await walk(full);
+        else if ([".glb", ".gltf"].includes(path.extname(item.name).toLowerCase())) modelFiles.push(full);
+      }
+    }
+    await walk(workDir);
+    if (!modelFiles.length) throw new Error("В ZIP-архиве не найден файл GLB или GLTF.");
+    const modelPath = modelFiles.find((file) => file.toLowerCase().endsWith(".glb")) || modelFiles[0];
+    const relative = path.relative(workDir, modelPath).split(path.sep).join("/");
+    const folder = "upload-" + crypto.randomBytes(8).toString("hex");
+    finalDir = path.join(IMPORT_DIR, folder);
+    await fs.mkdir(IMPORT_DIR, { recursive: true });
+    await fs.cp(workDir, finalDir, { recursive: true, errorOnExist: true, force: false });
+    const model = {
+      id: "import-" + folder,
+      name: title,
+      subtitle: "Импортировано через браузерный мост",
+      url: "/models/imported/" + folder + "/" + relative.split("/").map(encodeURIComponent).join("/"),
+      author: "Проверь страницу автора",
+      license: "Не указана · проверь условия использования",
+      credit: "Файл получен через авторизованный браузерный сеанс. Проверь автора и лицензию перед использованием.",
+      source: "",
+      normalize: true
+    };
+    await fs.writeFile(path.join(finalDir, "model.json"), JSON.stringify(model, null, 2));
+    return model;
+  } catch (error) {
+    if (finalDir) await fs.rm(finalDir, { recursive: true, force: true }).catch(() => {});
+    throw error;
+  } finally {
+    await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 app.post("/api/import/upload/complete", async (req, res) => {
   const session = String(req.body?.sessionId || "");
   const totalChunks = Number(req.body?.totalChunks);
   const entry = uploadSessions.get(session);
-  if (!/^[a-f0-9-]{36}$/i.test(session) || !entry || !Number.isSafeInteger(totalChunks) || totalChunks < 1 || totalChunks > 1000) {
+  if (!/^[a-f0-9-]{36}$/i.test(session) || !entry || !Number.isSafeInteger(totalChunks) || totalChunks < 1 || totalChunks > 1600) {
     return res.status(400).json({ error: "Сессия загрузки не найдена или параметры неверны." });
   }
+  const archivePath = path.join(entry.directory, "assembled-upload" + path.extname(entry.fileName).toLowerCase());
   try {
-    const chunks = [];
+    const output = await fs.open(archivePath, "wx");
     let total = 0;
-    for (let i = 0; i < totalChunks; i++) {
-      const part = await fs.readFile(path.join(entry.directory, String(i).padStart(8, "0") + ".part"));
-      total += part.length;
-      if (total > MAX_DOWNLOAD_BYTES) throw new Error("Файл превышает лимит 500 МБ.");
-      chunks.push(part);
+    try {
+      for (let i = 0; i < totalChunks; i++) {
+        const part = await fs.readFile(path.join(entry.directory, String(i).padStart(8, "0") + ".part"));
+        total += part.length;
+        if (total > MAX_DOWNLOAD_BYTES) throw new Error("Файл превышает лимит 750 МБ.");
+        await output.write(part);
+      }
+    } finally {
+      await output.close();
     }
-    const model = await processUploadedModel(Buffer.concat(chunks, total), entry.fileName);
+    const model = await processUploadedModelFile(archivePath, entry.fileName);
     res.json({ ok: true, model });
   } catch (error) {
     res.status(400).json({ error: error.message || "Не удалось собрать загруженный файл." });

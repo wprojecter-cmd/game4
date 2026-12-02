@@ -42,3 +42,16 @@ Note: Render's normal service filesystem is ephemeral. Imported models may disap
 
 - **Ostankino Tower** by **Arslan Timkanov**, Sketchfab, **CC BY 4.0**: https://sketchfab.com/3d-models/ostankino-tower-80ba20d862e24d849eabded16ef2443c
 - **Cesium Man**, © 2017 Cesium, **CC BY 4.0**: https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CesiumMan
+
+
+## RenderHub browser bridge (experimental)
+
+For RenderHub product pages that require your already-authenticated browser session, install the unpacked Chrome extension from `extension/`:
+
+1. Open `chrome://extensions` and enable Developer mode.
+2. Choose **Load unpacked** and select `model-lab/extension`.
+3. Open Model Lab, paste a RenderHub product-page URL, and click **Import**.
+4. The bridge opens the product page in a background tab, reads a visible download ID, requests the provider's normal download endpoint using the browser session, and streams the resulting ZIP to Model Lab in 512 KiB chunks.
+5. The bridge does not send cookies, passwords, or temporary signed S3 URLs to the Model Lab server. It does not click purchase controls or bypass login, CAPTCHA, payment, or other access checks.
+
+The browser bridge currently accepts RenderHub downloads up to 750 MiB and extracts ZIP contents up to 1 GiB. It only supports ZIP archives containing GLB/GLTF. If RenderHub does not expose a download ID in the loaded product page, the bridge reports that it could not find one; it does not guess IDs.

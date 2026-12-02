@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Model Lab Bridge",
+  "version": "1.0.0",
+  "description": "Transfers RenderHub downloads available in your browser session to My Subscribers Model Lab.",
+  "permissions": ["tabs"],
+  "host_permissions": [
+    "https://www.renderhub.com/*",
+    "https://renderhub.com/*",
+    "https://renderhub.s3.amazonaws.com/*",
+    "http://localhost:4174/*",
+    "http://127.0.0.1:4174/*",
+    "https://*.app.github.dev/*",
+    "https://*.onrender.com/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.renderhub.com/*",
+        "https://renderhub.com/*",
+        "http://localhost:4174/*",
+        "http://127.0.0.1:4174/*",
+        "https://*.app.github.dev/*",
+        "https://*.onrender.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

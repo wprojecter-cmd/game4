@@ -243,37 +243,46 @@ export default function App() {
     setImporting(true);
     setError("");
     addTerminalLine("$ model-import --url " + url, "command");
-    addTerminalLine("Подключение к локальному импортёру…");
     try {
-      const response = await fetch("/api/import", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url })
-      });
-      if (!response.ok || !response.body) {
-        const payload = await response.json().catch(() => ({}));
-        throw new Error(payload.error || "Импортёр вернул HTTP " + response.status);
-      }
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
+      const parsed = new URL(url);
+      const isRenderHub = parsed.hostname === "renderhub.com" || parsed.hostname.endsWith(".renderhub.com");
       let imported = null;
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const events = buffer.split("\n\n");
-        buffer = events.pop() || "";
-        for (const block of events) {
-          const line = block.split("\n").find((part) => part.startsWith("data:"));
-          if (!line) continue;
-          const payload = JSON.parse(line.slice(5).trim());
-          if (payload.type === "log") addTerminalLine(payload.message, payload.level || "info");
-          if (payload.type === "done") imported = payload.model;
-          if (payload.type === "error") throw new Error(payload.message);
+
+      if (isRenderHub) {
+        addTerminalLine("Источник RenderHub · передаём запрос браузерному помощнику…");
+        imported = await requestRenderHubExtension(url, (message) => addTerminalLine(message));
+      } else {
+        addTerminalLine("Подключение к серверному импортёру…");
+        const response = await fetch("/api/import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url })
+        });
+        if (!response.ok || !response.body) {
+          const payload = await response.json().catch(() => ({}));
+          throw new Error(payload.error || "Импортёр вернул HTTP " + response.status);
+        }
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const events = buffer.split("\\n\\n");
+          buffer = events.pop() || "";
+          for (const block of events) {
+            const line = block.split("\\n").find((part) => part.startsWith("data:"));
+            if (!line) continue;
+            const payload = JSON.parse(line.slice(5).trim());
+            if (payload.type === "log") addTerminalLine(payload.message, payload.level || "info");
+            if (payload.type === "done") imported = payload.model;
+            if (payload.type === "error") throw new Error(payload.message);
+          }
         }
       }
-      if (!imported) throw new Error("Сервер завершил импорт без данных модели.");
+
+      if (!imported) throw new Error("Импортёр завершил работу без данных модели.");
       setModels((current) => [...current.filter((m) => m.id !== imported.id), imported]);
       setActive(imported.id);
       setModelUrl("");
@@ -287,7 +296,6 @@ export default function App() {
       setImporting(false);
     }
   }
-
 
   async function uploadModel(event) {
     event.preventDefault();
@@ -375,7 +383,7 @@ export default function App() {
               {importing ? "ЗАГРУЗКА…" : "ИМПОРТИРОВАТЬ ↗"}
             </button>
           </form>
-          <div className="import-hint">Универсальный поиск публичных GLB / GLTF / ZIP на страницах моделей. Сайты с авторизацией могут не поддерживаться.</div>
+          <div className="import-hint">Публичные модели импортируются сервером. Для RenderHub установи расширение Model Lab Bridge: оно использует твою активную сессию браузера и передаёт ZIP в Model Lab частями.</div>
           <div className="section-label upload-heading">ИЛИ ЗАГРУЗИТЬ С УСТРОЙСТВА</div>
           <form className="import-form upload-form" onSubmit={uploadModel}>
             <input id="model-file-picker" type="file" accept=".glb,.gltf,.zip,model/gltf-binary,model/gltf+json,application/zip"
@@ -450,5 +458,43 @@ function disposeObject(root) {
       for (const value of Object.values(m)) if (value?.isTexture) value.dispose();
       m.dispose?.();
     });
+  });
+}
+
+
+function requestRenderHubExtension(url, onProgress) {
+  return new Promise((resolve, reject) => {
+    const requestId = crypto.randomUUID();
+    let settled = false;
+    const finish = (error, model) => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener("message", handleMessage);
+      clearTimeout(timeout);
+      if (error) reject(new Error(error));
+      else resolve(model);
+    };
+    const handleMessage = (event) => {
+      if (event.source !== window || event.origin !== window.location.origin) return;
+      const data = event.data;
+      if (!data || data.source !== "model-lab-renderhub-bridge" || data.requestId !== requestId) return;
+      if (data.type === "progress") {
+        onProgress?.(data.message || "Браузерный импорт выполняется…");
+      } else if (data.type === "result") {
+        finish(null, data.model);
+      } else if (data.type === "error") {
+        finish(data.error || "Браузерное расширение не смогло импортировать модель.");
+      }
+    };
+    const timeout = setTimeout(() => {
+      finish("Расширение Model Lab Bridge не ответило. Установи расширение из папки model-lab/extension, затем обнови страницу Model Lab.");
+    }, 12000);
+    window.addEventListener("message", handleMessage);
+    window.postMessage({
+      source: "model-lab-page",
+      type: "IMPORT_RENDERHUB",
+      requestId,
+      url
+    }, window.location.origin);
   });
 }
