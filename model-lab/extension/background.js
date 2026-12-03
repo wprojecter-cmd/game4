@@ -120,6 +120,11 @@ async function importRenderHub(message, sender) {
   const modelLabTabId = sender.tab?.id;
   if (!Number.isInteger(modelLabTabId)) throw new Error("Не удалось определить вкладку Model Lab.");
 
+  chrome.tabs.sendMessage(modelLabTabId, {
+    type: "IMPORT_PROGRESS", requestId: message.requestId,
+    message: "Расширение получило запрос · открываем RenderHub…"
+  }).catch(() => {});
+
   let renderTabId = null;
   try {
     const tab = await chrome.tabs.create({ url: pageUrl.toString(), active: false });
