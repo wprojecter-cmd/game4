@@ -241,6 +241,8 @@ app.get("/api/models", async (_req, res) => {
 
 const MODEL_EXTENSIONS = new Set([".glb", ".gltf", ".zip"]);
 const MAX_DOWNLOAD_BYTES = 500 * 1024 * 1024;
+// Hard cap for expanded ZIP contents (1 GiB) to prevent ZIP bombs.
+const MAX_EXTRACTED_BYTES = 1024 * 1024 * 1024;
 const MAX_PAGE_BYTES = 8 * 1024 * 1024;
 
 function isPrivateAddress(address) {
