@@ -12,7 +12,7 @@
       try { url = new URL(anchor.href, location.href); } catch { continue; }
       if (url.hostname !== "www.renderhub.com" && url.hostname !== "renderhub.com") continue;
 
-      const direct = url.pathname.match(/^\\/dl\\/([a-f0-9]{8,64})$/i);
+      const direct = url.pathname.match(/^\/dl\/([a-f0-9]{8,64})$/i);
       if (direct) directIds.add(direct[1].toLowerCase());
 
       if (url.pathname === "/my-downloads") {
@@ -37,13 +37,13 @@
   function findMyDownloadsId(productUrl) {
     let target;
     try { target = new URL(productUrl); } catch { return null; }
-    const targetPath = target.pathname.replace(/\\/$/, "");
+    const targetPath = target.pathname.replace(/\/$/, "");
 
     const product = [...document.querySelectorAll("a[href]")].find((anchor) => {
       try {
         const url = new URL(anchor.href, location.href);
         return url.hostname.endsWith("renderhub.com") &&
-          url.pathname.replace(/\\/$/, "") === targetPath;
+          url.pathname.replace(/\/$/, "") === targetPath;
       } catch { return false; }
     });
     if (!product) return null;
@@ -55,7 +55,7 @@
     for (let depth = 0; depth < 7 && node; depth++, node = node.parentElement) {
       const ids = [...node.querySelectorAll("a[href]")]
         .map((anchor) => {
-          try { return new URL(anchor.href, location.href).pathname.match(/^\\/dl\\/([a-f0-9]{8,64})$/i)?.[1]?.toLowerCase() || null; }
+          try { return new URL(anchor.href, location.href).pathname.match(/^\/dl\/([a-f0-9]{8,64})$/i)?.[1]?.toLowerCase() || null; }
           catch { return null; }
         })
         .filter(Boolean);
@@ -97,8 +97,8 @@
             element.getAttribute("aria-label"),
             element.getAttribute("title"),
             element.value
-          ].filter(Boolean).join(" ").replace(/\\s+/g, " ").trim();
-          return /^download(?:\\s+(?:now|model|file|3d model))?$/i.test(label);
+          ].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+          return /^download(?:\s+(?:now|model|file|3d model))?$/i.test(label);
         };
         const control = candidates.find(isDownloadLabel);
         if (!control) {
