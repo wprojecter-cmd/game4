@@ -7,6 +7,15 @@
     const source = document.documentElement?.innerHTML || "";
     const ids = new Set();
 
+    // RenderHub may expose the item ID only after its official Download action.
+    try {
+      const current = new URL(location.href);
+      for (const key of ["add", "item", "item_id", "id"]) {
+        const value = current.searchParams.get(key);
+        if (value && /^[a-f0-9]{8,64}$/i.test(value)) ids.add(value.toLowerCase());
+      }
+    } catch { /* Ignore malformed location data. */ }
+
     const patterns = [
       /\/dl\/([a-f0-9]{8,64})/gi,
       /(?:my-downloads|my_downloads)[^"'<>]{0,180}?[?&](?:add|item|item_id|id)=([a-f0-9]{8,64})/gi,
@@ -34,13 +43,46 @@
 
   if (isRenderHub) {
     chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-      if (message?.type !== "EXTRACT_RENDERHUB_PAGE") return;
+      if (message?.type === "EXTRACT_RENDERHUB_PAGE") {
+        sendResponse({
+          title: document.title || "RenderHub model",
+          ids: findDownloadIds(),
+          pageUrl: location.href
+        });
+        return;
+      }
 
-      sendResponse({
-        title: document.title || "RenderHub model",
-        ids: findDownloadIds(),
-        pageUrl: location.href
-      });
+      if (message?.type === "ACTIVATE_RENDERHUB_DOWNLOAD") {
+        const candidates = [...document.querySelectorAll("a[href], button, [role='button'], input[type='submit']")];
+        const isDownloadLabel = (element) => {
+          const label = [
+            element.innerText,
+            element.textContent,
+            element.getAttribute("aria-label"),
+            element.getAttribute("title"),
+            element.value
+          ].filter(Boolean).join(" ").replace(/\\s+/g, " ").trim();
+          return /^download(?:\\s+(?:now|model|file|3d model))?$/i.test(label);
+        };
+        const control = candidates.find(isDownloadLabel);
+        if (!control) {
+          sendResponse({ ok: false, error: "На странице не найдена обычная кнопка Download." });
+          return;
+        }
+
+        if (control.matches("a[href]")) {
+          const target = new URL(control.href, location.href);
+          if (target.protocol !== "https:" || !["renderhub.com", "www.renderhub.com"].includes(target.hostname)) {
+            sendResponse({ ok: false, error: "Кнопка Download ведёт не на RenderHub; действие остановлено." });
+            return;
+          }
+          sendResponse({ ok: true, targetUrl: target.href });
+          return;
+        }
+
+        control.click();
+        sendResponse({ ok: true, clicked: true });
+      }
     });
     return;
   }
