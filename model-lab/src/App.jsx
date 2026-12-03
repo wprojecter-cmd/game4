@@ -488,7 +488,7 @@ function requestRenderHubExtension(url, onProgress) {
     };
     const timeout = setTimeout(() => {
       finish("Расширение Model Lab Bridge не ответило. Установи расширение из папки model-lab/extension, затем обнови страницу Model Lab.");
-    }, 12000);
+    }, 120000);
     window.addEventListener("message", handleMessage);
     window.postMessage({
       source: "model-lab-page",
