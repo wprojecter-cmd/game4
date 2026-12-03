@@ -130,10 +130,39 @@ async function importRenderHub(message, sender) {
     const tab = await chrome.tabs.create({ url: pageUrl.toString(), active: false });
     renderTabId = tab.id;
     await waitForTab(renderTabId);
-    const page = await chrome.tabs.sendMessage(renderTabId, { type: "EXTRACT_RENDERHUB_PAGE" });
-    const ids = Array.isArray(page?.ids) ? page.ids : [];
+    let page = await chrome.tabs.sendMessage(renderTabId, { type: "EXTRACT_RENDERHUB_PAGE" });
+    let ids = Array.isArray(page?.ids) ? page.ids : [];
+
+    // If the product page hides its download ID until the normal Download action,
+    // let the page perform that action in the user's existing authenticated session.
     if (!ids.length) {
-      throw new Error("На открытой странице RenderHub не найден ID загрузки. Расширение не нажимает кнопки покупки/добавления в аккаунт и не угадывает ID. Проверь, что модель доступна для скачивания в твоём аккаунте.");
+      const action = await chrome.tabs.sendMessage(renderTabId, { type: "ACTIVATE_RENDERHUB_DOWNLOAD" });
+      if (!action?.ok) {
+        throw new Error(action?.error || "Не удалось найти обычную кнопку Download на странице RenderHub.");
+      }
+
+      if (action.targetUrl) {
+        const target = assertRenderHubUrl(action.targetUrl);
+        await chrome.tabs.update(renderTabId, { url: target.toString() });
+        await waitForTab(renderTabId);
+      } else if (action.clicked) {
+        const beforeUrl = page?.pageUrl || pageUrl.toString();
+        const deadline = Date.now() + 20000;
+        while (Date.now() < deadline) {
+          const current = await chrome.tabs.get(renderTabId);
+          if (current.url && current.url !== beforeUrl && current.status === "complete") break;
+          await new Promise(resolve => setTimeout(resolve, 250));
+        }
+        const current = await chrome.tabs.get(renderTabId);
+        if (current.status !== "complete") await waitForTab(renderTabId);
+      }
+
+      page = await chrome.tabs.sendMessage(renderTabId, { type: "EXTRACT_RENDERHUB_PAGE" });
+      ids = Array.isArray(page?.ids) ? page.ids : [];
+    }
+
+    if (!ids.length) {
+      throw new Error("RenderHub не предоставил ID загрузки после обычного действия Download. Проверь вход в аккаунт и доступность загрузки; платные или закрытые ограничения не обходятся.");
     }
 
     let downloadResponse = null;
