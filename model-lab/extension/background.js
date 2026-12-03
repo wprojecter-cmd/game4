@@ -132,37 +132,64 @@ async function importRenderHub(message, sender) {
     await waitForTab(renderTabId);
     let page = await chrome.tabs.sendMessage(renderTabId, { type: "EXTRACT_RENDERHUB_PAGE" });
     let ids = Array.isArray(page?.ids) ? page.ids : [];
+    const productUrl = pageUrl.toString();
 
-    // If the product page hides its download ID until the normal Download action,
-    // let the page perform that action in the user's existing authenticated session.
+    // For a model not yet in My Downloads, use the exact official Download
+    // action discovered on its product page. RenderHub's own page adds it to
+    // the account; the extension never fabricates IDs or bypasses access.
+    if (!ids.length && page?.addUrl) {
+      const addUrl = assertRenderHubUrl(page.addUrl);
+      if (addUrl.pathname !== "/my-downloads" || !addUrl.searchParams.get("add")) {
+        throw new Error("RenderHub вернул неожиданный адрес добавления модели.");
+      }
+      await chrome.tabs.update(renderTabId, { url: addUrl.toString() });
+      await waitForTab(renderTabId);
+      page = await chrome.tabs.sendMessage(renderTabId, { type: "EXTRACT_RENDERHUB_PAGE" });
+      ids = Array.isArray(page?.ids) ? page.ids : [];
+
+      // The add ID is also the /dl/ ID for this official RenderHub flow.
+      // Use it only after navigating through the site's own add action.
+      if (!ids.length) {
+        const addId = addUrl.searchParams.get("add");
+        if (addId && /^[a-f0-9]{8,64}$/i.test(addId)) ids = [addId.toLowerCase()];
+      }
+    }
+
+    // If the item was already in My Downloads, find its download link inside
+    // the matching product card only (never take another item's /dl/ link).
+    if (!ids.length) {
+      const downloadsUrl = new URL("https://www.renderhub.com/my-downloads");
+      await chrome.tabs.update(renderTabId, { url: downloadsUrl.toString() });
+      await waitForTab(renderTabId);
+      const match = await chrome.tabs.sendMessage(renderTabId, {
+        type: "EXTRACT_MY_DOWNLOADS_MATCH",
+        productUrl
+      });
+      if (match?.id) ids = [match.id];
+    }
+
+    // Fallback: retain the explicit normal Download action for page variants
+    // that expose a button but not a standard add link.
     if (!ids.length) {
       const action = await chrome.tabs.sendMessage(renderTabId, { type: "ACTIVATE_RENDERHUB_DOWNLOAD" });
       if (!action?.ok) {
-        throw new Error(action?.error || "Не удалось найти обычную кнопку Download на странице RenderHub.");
+        throw new Error(action?.error || "Не удалось найти официальную кнопку Download на странице RenderHub.");
       }
-
       if (action.targetUrl) {
         const target = assertRenderHubUrl(action.targetUrl);
         await chrome.tabs.update(renderTabId, { url: target.toString() });
         await waitForTab(renderTabId);
-      } else if (action.clicked) {
-        const beforeUrl = page?.pageUrl || pageUrl.toString();
-        const deadline = Date.now() + 20000;
-        while (Date.now() < deadline) {
-          const current = await chrome.tabs.get(renderTabId);
-          if (current.url && current.url !== beforeUrl && current.status === "complete") break;
-          await new Promise(resolve => setTimeout(resolve, 250));
+        const refreshed = await chrome.tabs.sendMessage(renderTabId, { type: "EXTRACT_RENDERHUB_PAGE" });
+        ids = Array.isArray(refreshed?.ids) ? refreshed.ids : [];
+        if (!ids.length && action.addAction) {
+          const addId = target.searchParams.get("add");
+          if (addId && /^[a-f0-9]{8,64}$/i.test(addId)) ids = [addId.toLowerCase()];
         }
-        const current = await chrome.tabs.get(renderTabId);
-        if (current.status !== "complete") await waitForTab(renderTabId);
       }
-
-      page = await chrome.tabs.sendMessage(renderTabId, { type: "EXTRACT_RENDERHUB_PAGE" });
-      ids = Array.isArray(page?.ids) ? page.ids : [];
     }
 
     if (!ids.length) {
-      throw new Error("RenderHub не предоставил ID загрузки после обычного действия Download. Проверь вход в аккаунт и доступность загрузки; платные или закрытые ограничения не обходятся.");
+      throw new Error("Не удалось найти загрузку этой модели в My Downloads. Проверь вход в RenderHub и доступность модели для твоего аккаунта.");
     }
 
     let downloadResponse = null;
