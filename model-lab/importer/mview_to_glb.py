@@ -107,7 +107,8 @@ def convert(source, destination):
         index_count = int(record.get("indexCount") or 0)
         wire_count = int(record.get("wireCount") or 0)
         index_size = int(record.get("indexTypeSize") or 2)
-        stride = int(record.get("vertexStride") or 32)
+        declared_stride = int(record.get("vertexStride") or 32)
+        stride = declared_stride
         if vertex_count <= 0 or index_count < 3 or index_count % 3:
             continue
         if index_size not in (2, 4) or stride < 12 or stride > 256:
@@ -116,6 +117,16 @@ def convert(source, destination):
         indices_bytes = index_count * index_size
         wire_bytes = wire_count * index_size
         vertex_offset = indices_bytes + wire_bytes
+
+        # Some MVIEW revisions omit per-vertex padding/attributes from
+        # vertexStride metadata. If the remaining payload divides exactly
+        # into a larger per-vertex record, prefer that measured stride.
+        vertex_data_bytes = len(payload) - vertex_offset
+        if vertex_data_bytes > 0 and vertex_data_bytes % vertex_count == 0:
+            measured_stride = vertex_data_bytes // vertex_count
+            if stride < measured_stride <= 256:
+                stride = measured_stride
+
         expected = vertex_offset + vertex_count * stride
         if expected > len(payload):
             continue
