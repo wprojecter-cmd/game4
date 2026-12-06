@@ -45,6 +45,8 @@ export default function App() {
   const [modelInfo, setModelInfo] = useState(null);
   const [models, setModels] = useState(MODELS);
   const [modelUrl, setModelUrl] = useState("");
+  const [mviewPageUrl, setMviewPageUrl] = useState("");
+  const [mviewImporting, setMviewImporting] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
   const [importing, setImporting] = useState(false);
@@ -297,6 +299,57 @@ export default function App() {
     }
   }
 
+  async function importMviewPage(event) {
+    event.preventDefault();
+    const url = mviewPageUrl.trim();
+    if (!url || mviewImporting) return;
+    setMviewImporting(true);
+    setError("");
+    addTerminalLine("$ mview-page-import --url " + url, "command");
+    try {
+      const response = await fetch("/api/import/mview-page", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url })
+      });
+      if (!response.ok || !response.body) {
+        const payload = await response.json().catch(() => ({}));
+        throw new Error(payload.error || "MVIEW-импортёр вернул HTTP " + response.status);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let imported = null;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split("\n\n");
+        buffer = events.pop() || "";
+        for (const block of events) {
+          const line = block.split("\n").find((part) => part.startsWith("data:"));
+          if (!line) continue;
+          const payload = JSON.parse(line.slice(5).trim());
+          if (payload.type === "log") addTerminalLine("[MVIEW] " + payload.message, payload.level || "info");
+          if (payload.type === "done") imported = payload.model;
+          if (payload.type === "error") throw new Error(payload.message);
+        }
+      }
+      if (!imported) throw new Error("MVIEW-импортёр завершил работу без модели.");
+      setModels((current) => [...current.filter((item) => item.id !== imported.id), imported]);
+      setActive(imported.id);
+      setMviewPageUrl("");
+      addTerminalLine("MVIEW-модель добавлена: " + imported.name, "success");
+      setStatus("MVIEW-импорт завершён · загружаем модель в сцену");
+    } catch (err) {
+      addTerminalLine("[MVIEW] ОШИБКА: " + err.message, "error");
+      setError(err.message);
+      setStatus("Ошибка MVIEW-импорта");
+    } finally {
+      setMviewImporting(false);
+    }
+  }
+
   async function uploadModel(event) {
     event.preventDefault();
     if (!selectedFile || uploadingFile) return;
@@ -383,7 +436,18 @@ export default function App() {
               {importing ? "ЗАГРУЗКА…" : "ИМПОРТИРОВАТЬ ↗"}
             </button>
           </form>
-          <div className="import-hint">Публичные модели импортируются сервером. Для RenderHub установи расширение Model Lab Bridge: оно использует твою активную сессию браузера и передаёт ZIP в Model Lab частями.</div>
+          <div className="import-hint">Обычный импорт публичных GLB, GLTF и ZIP. Для RenderHub можно использовать Model Lab Bridge.</div>
+          <div className="mview-importer">
+            <div className="section-label">MVIEW PAGE IMPORTER / EXPERIMENTAL</div>
+            <form className="import-form" onSubmit={importMviewPage}>
+              <input type="url" value={mviewPageUrl} onChange={(event) => setMviewPageUrl(event.target.value)}
+                placeholder="Вставь URL страницы 3D-модели" aria-label="Ссылка на страницу Marmoset Viewer" disabled={mviewImporting} />
+              <button type="submit" disabled={mviewImporting || !mviewPageUrl.trim()}>
+                {mviewImporting ? "ПОИСК PREVIEW…" : "ПОЛУЧИТЬ MVIEW-МОДЕЛЬ ↗"}
+              </button>
+            </form>
+            <div className="import-hint">Отдельный экспериментальный загрузчик ищет публичный Marmoset Viewer .mview preview на странице и преобразует геометрию в GLB. Закрытые загрузки и авторизация не обходятся.</div>
+          </div>
           <div className="section-label upload-heading">ИЛИ ЗАГРУЗИТЬ С УСТРОЙСТВА</div>
           <form className="import-form upload-form" onSubmit={uploadModel}>
             <input id="model-file-picker" type="file" accept=".glb,.gltf,.zip,model/gltf-binary,model/gltf+json,application/zip"
@@ -394,10 +458,10 @@ export default function App() {
           </form>
           <div className="import-hint">GLB, GLTF или ZIP до 500 МБ. Для GLTF с текстурами и BIN-файлами упакуй все ресурсы в ZIP, сохранив структуру папок.</div>
           <div className="terminal">
-            <div className="terminal-head"><span><i /> IMPORT TERMINAL</span><small>{importing ? "RUNNING" : "IDLE"}</small></div>
+            <div className="terminal-head"><span><i /> IMPORT TERMINAL</span><small>{importing || mviewImporting || uploadingFile ? "RUNNING" : "IDLE"}</small></div>
             <div className="terminal-body" ref={terminalRef} aria-live="polite">
               {terminalLines.map((line, index) => <div className={"terminal-line " + line.type} key={index}><span>{String(index + 1).padStart(2, "0")}</span>{line.text}</div>)}
-              {importing && <div className="terminal-cursor">▌</div>}
+              {(importing || mviewImporting || uploadingFile) && <div className="terminal-cursor">▌</div>}
             </div>
           </div>
         </div>
