@@ -610,7 +610,7 @@ app.post("/api/import/mview-page", async (req, res) => {
   try {
     if (!sourceUrl) throw new Error("Вставь ссылку на публичную страницу 3D-модели.");
     const parsed = await validatePublicUrl(sourceUrl);
-    const sourceHost = parsed.hostname.replace(/^www\\./, "");
+    const sourceHost = parsed.hostname.replace(/^www\./, "");
     const isRenderHub = parsed.hostname === "renderhub.com" || parsed.hostname.endsWith(".renderhub.com");
     let pageTitleText = path.basename(parsed.pathname).replace(/[-_]+/g, " ") || "Marmoset preview";
     let candidates = [];
@@ -621,7 +621,7 @@ app.post("/api/import/mview-page", async (req, res) => {
     } else {
       log("Открываем публичную страницу и ищем Marmoset Viewer preview…");
       const page = await fetchPublicResource(sourceUrl, MAX_PAGE_BYTES);
-      if (!page.contentType.includes("text/html") && !/^\\s*</.test(page.data.toString("utf8", 0, 200))) {
+      if (!page.contentType.includes("text/html") && !/^\s*</.test(page.data.toString("utf8", 0, 200))) {
         throw new Error("Ссылка не ведёт на HTML-страницу модели.");
       }
       const html = page.data.toString("utf8");
@@ -633,15 +633,15 @@ app.post("/api/import/mview-page", async (req, res) => {
         if (!raw) return;
         try {
           const u = new URL(decodePageValue(raw), pageUrl);
-          if (u.protocol === "https:" && /\\.mview$/i.test(u.pathname)) found.add(u.toString());
+          if (u.protocol === "https:" && /\.mview$/i.test(u.pathname)) found.add(u.toString());
         } catch { /* Ignore malformed page metadata. */ }
       };
-      const attrs = /(?:href|src|content|data-[\\w:-]+)\\s*=\\s*(["'])(.*?)\\1/gi;
+      const attrs = /(?:href|src|content|data-[\w:-]+)\s*=\s*(["'])(.*?)\1/gi;
       let match;
       while ((match = attrs.exec(decoded))) addMview(match[2]);
-      const absolute = /https?:\\/\\/[^"'\\s<>\\\\]+\\.mview(?:\\?[^"'\\s<>\\\\]*)?/gi;
+      const absolute = /https?:\/\/[^"'\s<>\\]+\.mview(?:\?[^"'\s<>\\]*)?/gi;
       while ((match = absolute.exec(decoded))) addMview(match[0]);
-      const jsonFields = /["'](?:url|src|uri|preview|viewer|mview|file)["']\\s*:\\s*["']([^"']+\\.mview(?:\\?[^"']*)?)["']/gi;
+      const jsonFields = /["'](?:url|src|uri|preview|viewer|mview|file)["']\s*:\s*["']([^"']+\.mview(?:\?[^"']*)?)["']/gi;
       while ((match = jsonFields.exec(decoded))) addMview(match[1]);
 
       if (isRenderHub && found.size === 0) {
@@ -669,7 +669,7 @@ app.post("/api/import/mview-page", async (req, res) => {
       try {
         log("Проверяем MVIEW preview: " + new URL(candidate).hostname);
         const attempt = await fetchPublicResource(candidate, MAX_DOWNLOAD_BYTES);
-        if (attempt.contentType.includes("text/html") || /^\\s*<(?:!doctype|html)/i.test(attempt.data.toString("utf8", 0, 200))) {
+        if (attempt.contentType.includes("text/html") || /^\s*<(?:!doctype|html)/i.test(attempt.data.toString("utf8", 0, 200))) {
           throw new Error("Вместо .mview получена HTML-страница.");
         }
         downloaded = attempt;
@@ -699,7 +699,7 @@ app.post("/api/import/mview-page", async (req, res) => {
       child.on("close", code => {
         if (code !== 0) return reject(new Error(stderr.trim() || "Не удалось преобразовать MVIEW в GLB."));
         try {
-          const stats = JSON.parse(stdout.trim().split("\\n").pop());
+          const stats = JSON.parse(stdout.trim().split("\n").pop());
           log("Геометрия извлечена · мешей: " + stats.meshes + " · вершин: " + stats.vertices, "success");
           resolve();
         } catch { reject(new Error("Конвертер завершился без подтверждения результата. " + stderr)); }
@@ -712,7 +712,7 @@ app.post("/api/import/mview-page", async (req, res) => {
     finalDir = path.join(IMPORT_DIR, folder);
     await fs.mkdir(finalDir, { recursive: false });
     await fs.copyFile(glbPath, path.join(finalDir, "preview.glb"));
-    const safeTitle = pageTitleText.replace(/\\s*[|·].*$/, "").trim().slice(0, 120) || "Marmoset preview";
+    const safeTitle = pageTitleText.replace(/\s*[|·].*$/, "").trim().slice(0, 120) || "Marmoset preview";
     const model = {
       id: "import-" + folder,
       name: safeTitle,
