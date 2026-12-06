@@ -33,3 +33,9 @@
 .download-model{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:13px;padding:11px 12px;border:1px solid #c8fa62;border-radius:6px;background:#c8fa62;color:#10170b!important;text-decoration:none;font:700 10px "DM Mono",monospace;letter-spacing:.08em;transition:filter .15s,transform .15s}
 .download-model:hover{filter:brightness(1.08);transform:translateY(-1px)}
 .download-model:active{transform:translateY(0)}
+
+
+/* Separate MVIEW page importer */
+.mview-importer{margin-top:16px;padding:12px;background:#0b141d;border:1px solid #536b4b;border-radius:8px}
+.mview-importer>.section-label{color:#c8fa62}
+.mview-importer .import-form{margin-top:10px}

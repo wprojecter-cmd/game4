@@ -589,6 +589,154 @@ async function saveAndPrepareAsset(data, ext, workDir, title, log) {
 
 
 
+
+
+// Dedicated Marmoset Viewer page importer. Kept separate from /api/import and uploads.
+app.post("/api/import/mview-page", async (req, res) => {
+  const sourceUrl = String(req.body?.url || "").trim();
+  res.status(200);
+  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.flushHeaders?.();
+
+  let disconnected = false;
+  res.on("close", () => { if (!res.writableEnded) disconnected = true; });
+  const log = (message, level = "info") => {
+    if (!disconnected) sendEvent(res, { type: "log", message, level });
+  };
+  let workDir = null;
+  let finalDir = null;
+  try {
+    if (!sourceUrl) throw new Error("Вставь ссылку на публичную страницу 3D-модели.");
+    const parsed = await validatePublicUrl(sourceUrl);
+    const sourceHost = parsed.hostname.replace(/^www\./, "");
+    const isRenderHub = parsed.hostname === "renderhub.com" || parsed.hostname.endsWith(".renderhub.com");
+    let pageTitleText = path.basename(parsed.pathname).replace(/[-_]+/g, " ") || "Marmoset preview";
+    let candidates = [];
+
+    if (path.extname(parsed.pathname).toLowerCase() === ".mview") {
+      candidates = [sourceUrl];
+      log("Получена прямая ссылка на Marmoset Viewer .mview-файл.");
+    } else {
+      log("Открываем публичную страницу и ищем Marmoset Viewer preview…");
+      const page = await fetchPublicResource(sourceUrl, MAX_PAGE_BYTES);
+      if (!page.contentType.includes("text/html") && !/^\s*</.test(page.data.toString("utf8", 0, 200))) {
+        throw new Error("Ссылка не ведёт на HTML-страницу модели.");
+      }
+      const html = page.data.toString("utf8");
+      const pageUrl = page.url || sourceUrl;
+      pageTitleText = pageTitle(html, pageTitleText);
+      const decoded = decodePageValue(html);
+      const found = new Set();
+      const addMview = (raw) => {
+        if (!raw) return;
+        try {
+          const u = new URL(decodePageValue(raw), pageUrl);
+          if (u.protocol === "https:" && /\.mview$/i.test(u.pathname)) found.add(u.toString());
+        } catch { /* Ignore malformed page metadata. */ }
+      };
+      const attrs = /(?:href|src|content|data-[\w:-]+)\s*=\s*(["'])(.*?)\1/gi;
+      let match;
+      while ((match = attrs.exec(decoded))) addMview(match[2]);
+      const absolute = /https?:\/\/[^"'\s<>\\]+\.mview(?:\?[^"'\s<>\\]*)?/gi;
+      while ((match = absolute.exec(decoded))) addMview(match[0]);
+      const jsonFields = /["'](?:url|src|uri|preview|viewer|mview|file)["']\s*:\s*["']([^"']+\.mview(?:\?[^"']*)?)["']/gi;
+      while ((match = jsonFields.exec(decoded))) addMview(match[1]);
+
+      if (isRenderHub && found.size === 0) {
+        const segments = parsed.pathname.split("/").filter(Boolean);
+        const slug = segments[segments.length - 1];
+        if (segments.length >= 2 && slug && /^[a-z0-9-]+$/i.test(slug)) {
+          const author = segments[segments.length - 2];
+          const derived = new URL("/" + author + "/" + slug + "/" + slug + ".mview", parsed.origin);
+          found.add(derived.toString());
+        }
+      }
+      candidates = [...found].slice(0, 12);
+      if (!candidates.length) {
+        if (isRenderHub && detectLoginGate(html)) throw new Error("Страница показывает загрузку только после входа. Импортёр не обходит авторизацию; нужна публичная ссылка на MVIEW preview.");
+        throw new Error("На странице не найден публичный файл Marmoset .mview.");
+      }
+      log("Найдено потенциальных MVIEW preview: " + candidates.length);
+    }
+
+    await fs.mkdir(IMPORT_DIR, { recursive: true });
+    workDir = await fs.mkdtemp(path.join(os.tmpdir(), "model-lab-mview-"));
+    let downloaded = null;
+    let lastError = null;
+    for (const candidate of candidates) {
+      try {
+        log("Проверяем MVIEW preview: " + new URL(candidate).hostname);
+        const attempt = await fetchPublicResource(candidate, MAX_DOWNLOAD_BYTES);
+        if (attempt.contentType.includes("text/html") || /^\s*<(?:!doctype|html)/i.test(attempt.data.toString("utf8", 0, 200))) {
+          throw new Error("Вместо .mview получена HTML-страница.");
+        }
+        downloaded = attempt;
+        break;
+      } catch (error) { lastError = error; }
+    }
+    if (!downloaded) throw lastError || new Error("Не удалось получить MVIEW preview.");
+    if (disconnected) return;
+    const mviewPath = path.join(workDir, "preview.mview");
+    const glbPath = path.join(workDir, "preview.glb");
+    await fs.writeFile(mviewPath, downloaded.data, { flag: "wx" });
+    log("MVIEW-файл получен · размер " + (downloaded.data.length / 1024 / 1024).toFixed(2) + " МБ", "success");
+    log("Извлекаем геометрию и преобразуем её в GLB…");
+    await new Promise((resolve, reject) => {
+      const child = spawn(PYTHON, [path.join(IMPORTER_DIR, "mview_to_glb.py"), mviewPath, glbPath], {
+        cwd: IMPORTER_DIR,
+        env: { ...process.env, PYTHONUNBUFFERED: "1" },
+        stdio: ["ignore", "pipe", "pipe"]
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
+      child.stdout.on("data", chunk => { stdout = (stdout + chunk).slice(-4000); });
+      child.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-4000); });
+      child.on("error", reject);
+      child.on("close", code => {
+        if (code !== 0) return reject(new Error(stderr.trim() || "Не удалось преобразовать MVIEW в GLB."));
+        try {
+          const stats = JSON.parse(stdout.trim().split("\n").pop());
+          log("Геометрия извлечена · мешей: " + stats.meshes + " · вершин: " + stats.vertices, "success");
+          resolve();
+        } catch { reject(new Error("Конвертер завершился без подтверждения результата. " + stderr)); }
+      });
+    });
+    await fs.access(glbPath);
+    if (disconnected) return;
+
+    const folder = "generic-" + crypto.randomBytes(4).toString("hex");
+    finalDir = path.join(IMPORT_DIR, folder);
+    await fs.mkdir(finalDir, { recursive: false });
+    await fs.copyFile(glbPath, path.join(finalDir, "preview.glb"));
+    const safeTitle = pageTitleText.replace(/\s*[|·].*$/, "").trim().slice(0, 120) || "Marmoset preview";
+    const model = {
+      id: "import-" + folder,
+      name: safeTitle,
+      subtitle: "Получено из Marmoset Viewer",
+      url: "/models/imported/" + folder + "/preview.glb",
+      author: "Не указан источником",
+      license: "Не указана · проверь условия использования исходной модели",
+      credit: "Геометрия извлечена из публичного Marmoset Viewer preview. Автор и лицензия требуют проверки на странице источника.",
+      source: sourceUrl,
+      normalize: true
+    };
+    await fs.writeFile(path.join(finalDir, "model.json"), JSON.stringify(model, null, 2));
+    log("Модель добавлена в Model Lab.", "success");
+    sendEvent(res, { type: "done", model });
+    res.end();
+  } catch (error) {
+    if (finalDir) await fs.rm(finalDir, { recursive: true, force: true }).catch(() => {});
+    sendEvent(res, { type: "error", message: error.message || "Ошибка MVIEW-импорта." });
+    res.end();
+  } finally {
+    if (workDir) await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
 app.post("/api/import", async (req, res) => {
   const sourceUrl = String(req.body?.url || "").trim();
   let sketchfabUid = null;
