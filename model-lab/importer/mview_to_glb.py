@@ -128,7 +128,24 @@ def convert(source, destination):
         for i in range(vertex_count):
             xyz = struct.unpack_from("<3f", payload, vertex_offset + i * stride)
             if not all(math.isfinite(v) for v in xyz):
-                fail("Вершины MVIEW содержат некорректные координаты.")
+                offset = vertex_offset + i * stride
+                raw = payload[offset:offset + 12]
+                fail(
+                    "Некорректные координаты MVIEW: "
+                    f"mesh={record.get('name', mesh_index)}, "
+                    f"file={filename}, "
+                    f"vertex={i}, "
+                    f"xyz={xyz}, "
+                    f"offset={offset}, "
+                    f"stride={stride}, "
+                    f"vertex_offset={vertex_offset}, "
+                    f"index_count={index_count}, "
+                    f"wire_count={wire_count}, "
+                    f"index_size={index_size}, "
+                    f"payload_size={len(payload)}, "
+                    f"expected_size={expected}, "
+                    f"bytes={raw.hex()}"
+                )
             positions.extend(xyz)
         xs, ys, zs = positions[0::3], positions[1::3], positions[2::3]
         pos_view = add_view(struct.pack("<" + "f" * len(positions), *positions), 34962)
