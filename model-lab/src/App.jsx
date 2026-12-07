@@ -114,6 +114,7 @@ export default function App() {
     key.shadow.camera.right = 35;
     key.shadow.camera.top = 35;
     key.shadow.camera.bottom = -35;
+    key.shadow.camera.updateProjectionMatrix();
     key.shadow.bias = -0.00015;
     key.shadow.normalBias = 0.025;
     scene.add(key);
@@ -140,7 +141,7 @@ export default function App() {
     controls.maxDistance = 800;
     controls.target.set(0, 4, 0);
     loaderRef.current = new GLTFLoader();
-    sceneRef.current = { scene, camera, renderer, controls, grid, ground, key, rim };
+    sceneRef.current = { scene, camera, renderer, controls, grid, ground, key, rim, environmentTarget };
 
     const resize = () => {
       const w = host.clientWidth || window.innerWidth;
@@ -166,6 +167,7 @@ export default function App() {
       cancelAnimationFrame(frame);
       observer.disconnect();
       controls.dispose();
+      environmentTarget.dispose();
       renderer.dispose();
       if (modelRef.current) disposeObject(modelRef.current);
       host.removeChild(renderer.domElement);
