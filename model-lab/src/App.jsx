@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 
 const MODELS = [
   {
@@ -87,14 +88,36 @@ export default function App() {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.0;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     host.appendChild(renderer.domElement);
 
-    scene.add(new THREE.HemisphereLight(0xbfdcff, 0x20232a, 2.1));
-    const key = new THREE.DirectionalLight(0xffffff, 3.2);
+    // A neutral studio environment supplies the reflections that PBR metals
+    // need. Sketchfab's own HDRI is not part of the downloaded model file.
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const studioEnvironment = new RoomEnvironment();
+    const environmentTarget = pmremGenerator.fromScene(studioEnvironment, 0.04);
+    scene.environment = environmentTarget.texture;
+    scene.environmentIntensity = 0.85;
+    studioEnvironment.dispose();
+    pmremGenerator.dispose();
+
+    scene.add(new THREE.HemisphereLight(0xbfdcff, 0x20232a, 1.0));
+    const key = new THREE.DirectionalLight(0xffffff, 3.0);
     key.position.set(12, 24, 16);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.camera.near = 0.5;
+    key.shadow.camera.far = 120;
+    key.shadow.camera.left = -35;
+    key.shadow.camera.right = 35;
+    key.shadow.camera.top = 35;
+    key.shadow.camera.bottom = -35;
+    key.shadow.bias = -0.00015;
+    key.shadow.normalBias = 0.025;
     scene.add(key);
-    const rim = new THREE.DirectionalLight(0x72aaff, 1.4);
+    const rim = new THREE.DirectionalLight(0x72aaff, 1.0);
     rim.position.set(-14, 8, -12);
     scene.add(rim);
 
@@ -107,6 +130,7 @@ export default function App() {
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.04;
+    ground.receiveShadow = true;
     scene.add(ground);
 
     const controls = new OrbitControls(camera, renderer.domElement);
