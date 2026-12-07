@@ -1478,6 +1478,23 @@ def convert_osgjs(
             if normals is None:
                 normals = recalc_vertex_normals(positions, all_tri)
 
+            # Preserve Sketchfab vertex colors when present. They are independent
+            # of the material's base-color texture and are required by some assets.
+            colors = None
+            if "Color" in valist and valist["Color"].get("Array"):
+                try:
+                    decoded_colors, color_item_size = decode_vertex_attr(
+                        "Color", valist["Color"], user, bins, predict_idx
+                    )
+                    if (
+                        color_item_size in (3, 4)
+                        and decoded_colors
+                        and len(decoded_colors) == (len(positions) // 3) * color_item_size
+                    ):
+                        colors = decoded_colors
+                except Exception:
+                    colors = None
+
             mat_name = _extract_material_name(g, f"mat_{gi}")
             tex_ref = _extract_diffuse_texture(g)
             tex_rel = _resolve_texture_file(
@@ -1497,6 +1514,7 @@ def convert_osgjs(
                     "name": str(g.get("Name") or f"mesh_{gi}"),
                     "positions": positions,
                     "normals": normals,
+                    "colors": colors,
                     "uvs": uvs,
                     "indices": all_tri,
                     "material": re.sub(r"[^\w\-]+", "_", mat_name)[:64] or f"mat_{gi}",
@@ -1993,6 +2011,11 @@ def _write_gltf(
         attrs = {"POSITION": add_f32(m["positions"], 3)}
         if m["normals"]:
             attrs["NORMAL"] = add_f32(m["normals"], 3)
+        colors = m.get("colors")
+        if colors:
+            color_size = len(colors) // (len(m["positions"]) // 3)
+            if color_size in (3, 4):
+                attrs["COLOR_0"] = add_f32(colors, color_size)
         uv_sets = m.get("uv_sets") or ([m["uvs"]] if m["uvs"] else [])
         for ui, uv in enumerate(uv_sets):
             attrs[f"TEXCOORD_{ui}"] = add_f32(uv, 2)
