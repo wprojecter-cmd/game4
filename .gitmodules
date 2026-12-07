@@ -1,0 +1,3 @@
+[submodule "model-lab/vendor/mviewer"]
+	path = model-lab/vendor/mviewer
+	url = https://github.com/wprojecter-cmd/mviewer-private.git
