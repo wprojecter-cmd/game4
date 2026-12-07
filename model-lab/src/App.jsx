@@ -100,7 +100,6 @@ export default function App() {
     const environmentTarget = pmremGenerator.fromScene(studioEnvironment, 0.04);
     scene.environment = environmentTarget.texture;
     scene.environmentIntensity = 0.85;
-    studioEnvironment.dispose();
     pmremGenerator.dispose();
 
     scene.add(new THREE.HemisphereLight(0xbfdcff, 0x20232a, 1.0));
