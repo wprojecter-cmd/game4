@@ -85,27 +85,35 @@ def decode_varint(buf: bytes | memoryview, count: int, type_name: str) -> list[i
     return out
 
 
-def delta_decode(values: list[int], start: int = 0) -> list[int]:
-    """JS function a: prefix-sum of zigzag deltas (32-bit)."""
+def _typed_index(value: int, bits: int) -> int:
+    """Wrap an index exactly as the source typed array does."""
+    if bits not in (16, 32):
+        raise ValueError(f"Unsupported index width: {bits}")
+    return int(value) & ((1 << bits) - 1)
+
+
+def delta_decode(values: list[int], start: int = 0, bits: int = 32) -> list[int]:
+    """Prefix-sum zigzag deltas with the source index-array width."""
     if start >= len(values):
         return values
-    r = _to_i32(int(values[start]))
+    r = _typed_index(int(values[start]), bits)
     values[start] = r
     for i in range(start + 1, len(values)):
-        o = _to_i32(int(values[i]))
-        # o>>1 ^ -(o&1) with JS 32-bit shifts
-        delta = (o >> 1) ^ (-(o & 1))
-        r = _to_i32(r + delta)
+        encoded = _typed_index(int(values[i]), bits)
+        delta = (encoded >> 1) ^ (-(encoded & 1))
+        r = _typed_index(r + delta, bits)
         values[i] = r
     return values
 
 
-def highwater_decode(values: list[int], state: list[int]) -> list[int]:
-    """JS function h."""
+def highwater_decode(
+    values: list[int], state: list[int], bits: int = 32
+) -> list[int]:
+    """Renumber indices using the source decoder's output width."""
     n = int(state[0])
     out = [0] * len(values)
     for a, e in enumerate(values):
-        o = n - int(e)
+        o = _typed_index(n - int(e), bits)
         out[a] = o
         if n <= o:
             n = o + 1
@@ -398,16 +406,22 @@ def decode_indices(
     else:
         prim_len = len(values)
 
-    if tri_mode & TRI_DELTA:
-        delta_decode(values, b)
+    # The encoded stream uses the index buffer's original component width.
+    source_bits = 16 if tname in ("Uint16Array", "Int16Array") else 32
+    implicit_strip = bool((tri_mode & TRI_IMPLICIT) and is_strip)
 
-    if (tri_mode & TRI_IMPLICIT) and is_strip:
+    if tri_mode & TRI_DELTA:
+        delta_decode(values, b, source_bits)
+
+    if implicit_strip:
         values = implicit_strip_decode(
             values, prim_len, b, use_watermark_seed=bool(tri_mode & TRI_HIGHWATER)
         )
+        # Sketchfab's implicit strip decoder emits Uint16 indices.
+        values = [_typed_index(v, 16) for v in values]
 
     if tri_mode & TRI_HIGHWATER:
-        values = highwater_decode(values, [0])
+        values = highwater_decode(values, [0], 16 if implicit_strip else source_bits)
 
     return [int(v) for v in values], mode
 
