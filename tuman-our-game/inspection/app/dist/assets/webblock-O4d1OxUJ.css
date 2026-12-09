@@ -1,12 +1,19 @@
 @font-face{font-family:PT Sans;font-style:normal;font-display:swap;font-weight:400;src:url(./pt-sans-cyrillic-400-normal-BgFH0IXl.woff2)format("woff2"),url(./pt-sans-cyrillic-400-normal-DR9of8nb.woff)format("woff")}@font-face{font-family:PT Sans;font-style:normal;font-display:swap;font-weight:400;src:url(./pt-sans-latin-400-normal-Cwy9XeGQ.woff2)format("woff2"),url(./pt-sans-latin-400-normal-v0jdzXSm.woff)format("woff")}@font-face{font-family:PT Sans;font-style:normal;font-display:swap;font-weight:400;src:url(./pt-sans-latin-ext-400-normal-DA27ETQX.woff2)format("woff2"),url(./pt-sans-latin-ext-400-normal-Dgusqyff.woff)format("woff")}@font-face{font-family:PT Sans;font-style:normal;font-display:swap;font-weight:700;src:url(./pt-sans-cyrillic-700-normal-TNhnPAH_.woff2)format("woff2"),url(./pt-sans-cyrillic-700-normal-DzVkanQm.woff)format("woff")}@font-face{font-family:PT Sans;font-style:normal;font-display:swap;font-weight:700;src:url(./pt-sans-latin-700-normal-DmHhLLdt.woff2)format("woff2"),url(./pt-sans-latin-700-normal-CyjbL83V.woff)format("woff")}@font-face{font-family:PT Sans;font-style:normal;font-display:swap;font-weight:700;src:url(./pt-sans-latin-ext-700-normal-B72N01jW.woff2)format("woff2"),url(./pt-sans-latin-ext-700-normal-B4THBQu1.woff)format("woff")}@font-face{font-family:PT Sans Narrow;font-style:normal;font-display:swap;font-weight:700;src:url(./pt-sans-narrow-cyrillic-700-normal-BU1d2_nm.woff2)format("woff2"),url(./pt-sans-narrow-cyrillic-700-normal-C1dVBIpp.woff)format("woff")}@font-face{font-family:PT Sans Narrow;font-style:normal;font-display:swap;font-weight:700;src:url(./pt-sans-narrow-latin-700-normal-Cky7KMl6.woff2)format("woff2"),url(./pt-sans-narrow-latin-700-normal-BWDZS1kE.woff)format("woff")}@font-face{font-family:PT Sans Narrow;font-style:normal;font-display:swap;font-weight:700;src:url(./pt-sans-narrow-latin-ext-700-normal-DuFccbRk.woff2)format("woff2"),url(./pt-sans-narrow-latin-ext-700-normal-DjEzTahh.woff)format("woff")}@font-face{font-family:PT Mono;font-style:normal;font-display:swap;font-weight:400;src:url(./pt-mono-cyrillic-400-normal-CteInIPE.woff2)format("woff2"),url(./pt-mono-cyrillic-400-normal-CL2xZ6Bq.woff)format("woff")}@font-face{font-family:PT Mono;font-style:normal;font-display:swap;font-weight:400;src:url(./pt-mono-latin-400-normal-3-3stVoC.woff2)format("woff2"),url(./pt-mono-latin-400-normal-CW_sYFHq.woff)format("woff")}
 
-/* Tuman: Command — army color customization */
-#webBlock .st-army-group{padding:12px 0;border-bottom:1px solid rgba(255,255,255,.08)}
-#webBlock .st-army-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;color:#e7e4d7;font-size:14px}
-#webBlock .st-army-preview{display:flex;align-items:center;gap:5px}
-#webBlock .st-army-preview i{display:block;width:20px;height:20px;border-radius:5px;background:var(--army-preview);border:2px solid rgba(255,255,255,.8);box-shadow:0 1px 5px #000}
+
+/* Tuman: Command — army color picker and two-side live preview */
+#webBlock .st-army-preview-board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:8px 0 16px;padding:12px;background:rgba(0,0,0,.2);border:1px solid rgba(255,255,255,.1);border-radius:8px}
+#webBlock .st-army-side-preview{display:flex;flex-direction:column;align-items:center;gap:8px;min-width:0}
+#webBlock .st-army-side-preview>b{font-size:13px;color:#e7e4d7}
+#webBlock .st-army-side-preview>code{font:11px 'PT Mono',monospace;color:#bdb9a9}
+#webBlock .st-army-preview{display:flex;align-items:center;justify-content:center;gap:5px}
+#webBlock .st-army-preview i{display:block;width:19px;height:19px;border-radius:5px;background:var(--army-preview);border:2px solid rgba(255,255,255,.85);box-shadow:0 1px 5px #000}
 #webBlock .st-army-preview i:nth-child(2){width:25px;height:25px;border-radius:50%}
-#webBlock .st-army-palette{display:grid;grid-template-columns:repeat(5,minmax(34px,1fr));gap:9px}
-#webBlock .st-army-swatch{height:34px;border:2px solid rgba(255,255,255,.18);border-radius:7px;background:var(--army-swatch);cursor:pointer;position:relative}
-#webBlock .st-army-swatch.sel{border-color:#f4e5b0;box-shadow:0 0 0 2px #c9a14a}
-#webBlock .st-army-swatch.sel:after{content:"✓";position:absolute;inset:0;display:grid;place-items:center;color:white;font-weight:900;text-shadow:0 1px 3px #000}
+#webBlock .st-army-group{padding:12px 0;border-bottom:1px solid rgba(255,255,255,.08)}
+#webBlock .st-army-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;color:#e7e4d7;font-size:14px}
+#webBlock .st-army-picker{position:relative;display:flex;align-items:center;gap:12px;width:100%;min-height:48px;padding:8px 12px;border:1px solid rgba(255,255,255,.18);border-radius:8px;background:rgba(255,255,255,.045);color:#e7e4d7;cursor:pointer;box-sizing:border-box}
+#webBlock .st-army-picker input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+#webBlock .st-army-picker-chip{width:30px;height:30px;flex:none;border:2px solid rgba(255,255,255,.8);border-radius:7px;background:var(--army-picker);box-shadow:0 1px 5px #000}
+#webBlock .st-army-picker>span:nth-of-type(2){font-weight:700;font-size:13px}
+#webBlock .st-army-picker>code{margin-left:auto;font:12px 'PT Mono',monospace;color:#c9c4b3}
+@media(max-width:420px){#webBlock .st-army-preview-board{gap:4px;padding:8px}#webBlock .st-army-preview i{width:15px;height:15px}#webBlock .st-army-preview i:nth-child(2){width:21px;height:21px}}
