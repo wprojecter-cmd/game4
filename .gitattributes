@@ -1,0 +1,15 @@
+tuman-our-game/Tuman-Command-v0.5.0.2-setup.exe filter=lfs diff=lfs merge=lfs -text
+tuman-our-game/installer-inspect/$PLUGINSDIR/app-64.7z filter=lfs diff=lfs merge=lfs -text
+
+# Binary game data
+*.bin binary
+
+# Normalize text files
+*.html text eol=lf
+*.txt text eol=lf
+*.css text eol=lf
+*.js text eol=lf
+*.json text eol=lf
+*.cjs text eol=lf
+*.svg text eol=lf
+*.webmanifest text eol=lf

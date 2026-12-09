@@ -1,0 +1,28 @@
+Картинки событий (src/sim/events.ts): Wikimedia Commons, только общественное достояние (Public domain) и CC0.
+Уменьшены и обрезаны до 800×450.
+
+ua_mob.jpg — Rapid Trident 2015 training with Ukrainian and Lithuanian soldiers 150727-A-DU810-035.jpg — Public domain — Sgt. Alex Skripnichuk — https://commons.wikimedia.org/wiki/File:Rapid_Trident_2015_training_with_Ukrainian_and_Lithuanian_soldiers_150727-A-DU810-035.jpg
+ru_start.jpg — T-90SK.jpg — CC0 — Randomguy 416 — https://commons.wikimedia.org/wiki/File:T-90SK.jpg
+ua_lendlease.jpg — U.S. Defense Assistance to Ukraine, Jan-Feb, 2022 (51865245756).jpg — Public domain — U.S. Embassy Kyiv Ukraine — https://commons.wikimedia.org/wiki/File:U.S._Defense_Assistance_to_Ukraine,_Jan-Feb,_2022_(51865245756).jpg
+ru_regroup.jpg — 2s19 msta-s.jpg — Public domain — One half 3544 — https://commons.wikimedia.org/wiki/File:2s19_msta-s.jpg
+ua_heavy.jpg — M777s for Ukraine (1).jpg — Public domain — U.S. Department of Defense — https://commons.wikimedia.org/wiki/File:M777s_for_Ukraine_(1).jpg
+ua_himars.jpg — 180615-A-IY962-196 - M142 High Mobility Artillery Rocket System (HIMARS) firing during Saber Strike 18 (Image 1 of 7).jpg — Public domain — Charles Rosemond — https://commons.wikimedia.org/wiki/File:180615-A-IY962-196_-_M142_High_Mobility_Artillery_Rocket_System_(HIMARS)_firing_during_Saber_Strike_18_(Image_1_of_7).jpg
+ua_counter.jpg — A Ukrainian army officer, left, gives instructions to his soldiers before conducting training in Yavoriv, Ukraine, July 10, 2013, during Rapid Trident 2013 130710-O-ZZ999-004-UA.jpg — Public domain — LTC Taras Gren — https://commons.wikimedia.org/wiki/File:A_Ukrainian_army_officer,_left,_gives_instructions_to_his_soldiers_before_conducting_training_in_Yavoriv,_Ukraine,_July_10,_2013,_during_Rapid_Trident_2013_130710-O-ZZ999-004-UA.jpg
+ru_mob.jpg — Turochak military commissariat.JPG — Public domain — Евгений Адаев — https://commons.wikimedia.org/wiki/File:Turochak_military_commissariat.JPG
+ru_defense.jpg — Atlantic Wall Training, Hankley Common, Dragon's Teeth.JPG — Public domain — No machine-readable author provided. Gaius Cornelius assumed (based on copyright claims). — https://commons.wikimedia.org/wiki/File:Atlantic_Wall_Training,_Hankley_Common,_Dragon%27s_Teeth.JPG
+ua_tanks.jpg — M1A1 Abrams arrives in Germany for Ukraine-1.jpg — Public domain — Spc. Christian Carrillo — https://commons.wikimedia.org/wiki/File:M1A1_Abrams_arrives_in_Germany_for_Ukraine-1.jpg
+ru_contract.jpg — Military commissariat Leninsky District Nizhny Novgorod.JPG — Public domain — Mihail-Salmin — https://commons.wikimedia.org/wiki/File:Military_commissariat_Leninsky_District_Nizhny_Novgorod.JPG
+ua_tb2.jpg — MQ-9 Reaper in flight 2.jpg — Public domain — https://commons.wikimedia.org/wiki/File:MQ-9_Reaper_in_flight_2.jpg
+ua_starlink.jpg — Starlink Mission (47926144123).jpg — CC0 — Official SpaceX Photos — https://commons.wikimedia.org/wiki/File:Starlink_Mission_(47926144123).jpg
+ua_atgm.jpg — Dover AFB supports US, Ukraine strategic partnership.jpg — Public domain — Mauricio Campino — https://commons.wikimedia.org/wiki/File:Dover_AFB_supports_US,_Ukraine_strategic_partnership.jpg
+ua_winter.jpg — Cheyenne Mountain work area generators.jpg — Public domain — https://commons.wikimedia.org/wiki/File:Cheyenne_Mountain_work_area_generators.jpg
+ua_bradley.jpg — US M2A2 ODS-SA Bradley for Ukraine transportation 01.jpg — Public domain — DVIDS — https://commons.wikimedia.org/wiki/File:US_M2A2_ODS-SA_Bradley_for_Ukraine_transportation_01.jpg
+ua_patriot.jpg — 220811-A-LF676-472 - U.S. Patriot battery deployed in Slovakia transfers authority to NATO.jpg — Public domain — 2nd Lt. Emily Park — https://commons.wikimedia.org/wiki/File:220811-A-LF676-472_-_U.S._Patriot_battery_deployed_in_Slovakia_transfers_authority_to_NATO.jpg
+ua_fpv.jpg — Paratroopers Showcase Cutting-Edge Drone Tech, Digital Fires Innovation at 173rd Brigade Symposium (8936360).jpg — Public domain — U.S. Army photo by 1st Lt. Tucker Chase — https://commons.wikimedia.org/wiki/File:Paratroopers_Showcase_Cutting-Edge_Drone_Tech,_Digital_Fires_Innovation_at_173rd_Brigade_Symposium_(8936360).jpg
+ru_tos.jpg — 5 multiple rocket launcher BM-21 Grad.jpg — Public domain — Sergeev Pavel — https://commons.wikimedia.org/wiki/File:5_multiple_rocket_launcher_BM-21_Grad.jpg
+ru_reserve.jpg — BMP-2 military parade rehearsal.jpg — Public domain — Фальшивомонетчик (original picture) SuperTank17 (crop) — https://commons.wikimedia.org/wiki/File:BMP-2_military_parade_rehearsal.jpg
+ru_bridge.jpg — View of the arches of the Crimean Bridge.jpg — CC0 — Bestalex — https://commons.wikimedia.org/wiki/File:View_of_the_arches_of_the_Crimean_Bridge.jpg
+ru_shahed.jpg — Shahed-136 debris fragments from attack on MT Pacific Zircon 221122-N-NO146-1003.JPG — Public domain — U.S. Navy graphic — https://commons.wikimedia.org/wiki/File:Shahed-136_debris_fragments_from_attack_on_MT_Pacific_Zircon_221122-N-NO146-1003.JPG
+ru_recruit.jpg — Yaroslavl Military Recruitment Office 001.JPG — CC0 — Monedula — https://commons.wikimedia.org/wiki/File:Yaroslavl_Military_Recruitment_Office_001.JPG
+ru_lancet.jpg — ZALA Lancet 1.jpg — CC0 — Nickel nitride — https://commons.wikimedia.org/wiki/File:ZALA_Lancet_1.jpg
+ru_trophies.jpg — Leopard 2A6 on captured equipment exhibition in Moscow (front view).jpg — CC0 — Kirill Borisenko — https://commons.wikimedia.org/wiki/File:Leopard_2A6_on_captured_equipment_exhibition_in_Moscow_(front_view).jpg

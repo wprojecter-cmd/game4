@@ -5,3 +5,12 @@ client/dist
 .env
 server/.env
 .DS_Store
+# Tuman: Command — temporary and packaged builds
+/tuman-our-game/Tuman-Command-v0.5.0.2-setup.exe
+/tuman-our-game/Tuman-Test-Portable/
+/tuman-our-game/Tuman-Test-Portable.zip
+/tuman-our-game/full-analysis/
+/tuman-our-game/full-analysis.zip
+/tuman-our-game/installer-inspect/
+/tuman-our-game/original-extracted/
+/tuman-our-game/runtime-original/

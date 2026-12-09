@@ -1,0 +1,9 @@
+{
+ "name": "tuman-command",
+ "productName": "Tuman Command",
+ "version": "0.5.0",
+ "description": "Tuman: Command",
+ "author": "Tuman: Command",
+ "main": "electron/main.cjs",
+ "updateRepo": "Leone222/tuman-releases"
+}
