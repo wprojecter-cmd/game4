@@ -17,4 +17,19 @@ $("saveSecret").onclick=async()=>{try{await api("/api/secrets",{method:"POST",bo
 $("secrets").onclick=async e=>{const n=e.target.dataset.reveal,d=e.target.dataset.delete;if(n){const password=prompt("Подтверди пароль владельца");if(password===null)return;try{const v=await api("/api/secrets/"+encodeURIComponent(n)+"/reveal",{method:"POST",body:JSON.stringify({password})});prompt("Скопируй значение "+v.name,v.value)}catch(err){alert(err.message)}}if(d&&confirm("Удалить "+d+"?")){await api("/api/secrets/"+encodeURIComponent(d),{method:"DELETE"});load()}};
 api("/api/session").then(async s=>{if(s.authenticated){view(true);load();try{const cfg=await api("/api/settings");$("targetHost").value=cfg.targetHost||"";$("settingsStatus").textContent=cfg.targetHost?"Сохранено":"Укажи домен"}catch(e){$("settingsStatus").textContent=e.message}}});
 $("saveSettings").onclick=async()=>{try{const v=await api("/api/settings",{method:"PUT",body:JSON.stringify({targetHost:$("targetHost").value})});$("targetHost").value=v.targetHost;$("settingsStatus").textContent="Настройки сохранены";}catch(e){$("settingsStatus").textContent=e.message}};
+</script><script>
+(async()=>{
+ const API=location.origin;
+ window.addEventListener("message",async ev=>{
+  if(ev.source!==window||ev.origin!==location.origin||ev.data?.type!=="ED_BRIDGE_REQUEST")return;
+  const reply={type:"ED_BRIDGE_RESPONSE",requestId:ev.data.requestId};
+  try{
+   const s=await fetch("/api/session",{credentials:"same-origin"}).then(r=>r.json());
+   if(!s.authenticated)throw Error("Войди в Endpoint Discovery как владелец.");
+   const cfg=await fetch("/api/bridge/config",{credentials:"same-origin"}).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.error||"Не удалось получить настройки");return d});
+   reply.ok=true;reply.serverUrl=API;reply.targetHost=cfg.targetHost;reply.token=cfg.token;
+  }catch(e){reply.ok=false;reply.error=e.message}
+  window.postMessage(reply,location.origin);
+ });
+})();
 </script></body></html>
