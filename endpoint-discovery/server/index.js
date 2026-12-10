@@ -100,6 +100,14 @@ app.post("/api/discover", (q,r) => {
  }
  writeJson(endpointsFile,all.slice(0,5000));r.json({ok:true,added});
 });
+app.get("/api/export-logs",owner,(_q,r)=>{
+ const logs=readJson(requestsFile,[]);
+ const content=logs.map(item=>JSON.stringify(item)).join("\\n")+(logs.length?"\\n":"");
+ r.setHeader("Content-Type","application/x-ndjson; charset=utf-8");
+ r.setHeader("Content-Disposition",'attachment; filename="endpoint-discovery-logs.jsonl"');
+ r.setHeader("Cache-Control","no-store");
+ r.send(content);
+});
 app.get("/api/requests",owner,(_q,r)=>r.json(readJson(requestsFile,[])));
 
 app.get("/api/endpoints",owner,(_q,r)=>r.json(readJson(endpointsFile,[])));
