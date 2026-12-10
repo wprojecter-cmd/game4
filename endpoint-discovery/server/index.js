@@ -1,3 +1,4 @@
+import "dotenv/config";
 import express from "express";
 import session from "express-session";
 import helmet from "helmet";
@@ -11,6 +12,7 @@ const app = express();
 const port = Number(process.env.PORT || 4180);
 const dataDir = path.join(root, "data");
 const endpointsFile = path.join(dataDir, "endpoints.json");
+const requestsFile = path.join(dataDir, "requests.json");
 const vaultFile = path.join(dataDir, "vault.enc");
 const settingsFile = path.join(dataDir, "settings.json");
 const bridgeSessions = new Map();
@@ -43,12 +45,36 @@ app.post("/api/capture",(q,r)=>{
  const item={id:crypto.randomUUID(),origin:parsed.origin,url,method:String(q.body?.method||"GET").toUpperCase().slice(0,12),status:Number.isInteger(q.body?.status)?q.body.status:null,resourceType:String(q.body?.resourceType||"other").slice(0,30),bodyKeys:[...new Set((Array.isArray(q.body?.bodyKeys)?q.body.bodyKeys:[]).filter(x=>typeof x==="string").slice(0,60))],observedAt:new Date().toISOString()};
  const all=readJson(endpointsFile,[]);const old=all.find(x=>x.method===item.method&&x.url===item.url);
  if(old){old.status=item.status??old.status;old.observedAt=item.observedAt;old.count=(old.count||1)+1;old.bodyKeys=item.bodyKeys.length?item.bodyKeys:old.bodyKeys}else all.unshift({...item,count:1});
- writeJson(endpointsFile,all.slice(0,5000));r.json({ok:true});
+ writeJson(endpointsFile,all.slice(0,5000));
+ const requests=readJson(requestsFile,[]);requests.unshift({...item});writeJson(requestsFile,requests.slice(0,5000));r.json({ok:true});
 });
 app.get("/api/settings",owner,(_q,r)=>{const s=readJson(settingsFile,{targetHost:"",captureEnabled:true});r.json(s)});
 app.put("/api/settings",owner,(q,r)=>{const targetHost=String(q.body?.targetHost||"").trim().toLowerCase().replace(/^https?:\\/\\//,"").replace(/\\/.*$/,"");if(!/^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(targetHost))return r.status(400).json({error:"Enter a valid domain, e.g. example.com"});const settings={targetHost,captureEnabled:true,updatedAt:new Date().toISOString()};writeJson(settingsFile,settings);for(const [t,v] of bridgeSessions)if(v.targetHost!==targetHost)bridgeSessions.delete(t);r.json({ok:true,...settings})});
 app.get("/api/bridge/config",owner,(q,r)=>{const settings=readJson(settingsFile,{targetHost:""});if(!settings.targetHost)return r.status(400).json({error:"Save an allowed domain in Endpoint Discovery first"});const token=crypto.randomBytes(32).toString("hex");bridgeSessions.set(token,{targetHost:settings.targetHost,expiresAt:Date.now()+8*60*60*1000});r.json({ok:true,targetHost:settings.targetHost,token,expiresAt:new Date(Date.now()+8*60*60*1000).toISOString()})});
 app.post("/api/bridge/stop",(q,r)=>{const token=q.get("x-bridge-token")||"";bridgeSessions.delete(token);r.json({ok:true})});
+
+app.post("/api/discover", (q,r) => {
+ const token=q.get("x-bridge-token")||"";const session=bridgeSessions.get(token);
+ if(!session||session.expiresAt<Date.now())return r.status(401).json({error:"Bridge session expired"});
+ const pageUrl=safeUrl(String(q.body?.pageUrl||""));if(!pageUrl)return r.status(400).json({error:"Invalid page URL"});
+ const page=new URL(pageUrl);if(page.hostname!==session.targetHost&&!page.hostname.endsWith("."+session.targetHost))return r.status(403).json({error:"Host is not allowed"});
+ const sourceUrl=safeUrl(String(q.body?.sourceUrl||""));if(!sourceUrl)return r.status(400).json({error:"Invalid source URL"});
+ const source=new URL(sourceUrl);if(source.hostname!==session.targetHost&&!source.hostname.endsWith("."+session.targetHost))return r.status(403).json({error:"Source host is not allowed"});
+ const candidates=Array.isArray(q.body?.endpoints)?q.body.endpoints.slice(0,300):[];
+ const all=readJson(endpointsFile,[]);let added=0;
+ for(const candidate of candidates){
+  if(typeof candidate!=="string"||candidate.length>2048)continue;
+  const clean=safeUrl(new URL(candidate,page.origin).toString());if(!clean)continue;
+  const u=new URL(clean);if(!["http:","https:"].includes(u.protocol))continue;
+  if(u.hostname!==session.targetHost&&!u.hostname.endsWith("."+session.targetHost))continue;
+  if(all.some(x=>x.url===clean&&x.source==="code"))continue;
+  all.unshift({id:crypto.randomUUID(),origin:u.origin,url:clean,method:"UNKNOWN",status:null,resourceType:"script-analysis",bodyKeys:[],observedAt:new Date().toISOString(),count:0,source:"code",sourceFile:source.pathname});
+  added++;
+ }
+ writeJson(endpointsFile,all.slice(0,5000));r.json({ok:true,added});
+});
+app.get("/api/requests",owner,(_q,r)=>r.json(readJson(requestsFile,[])));
+
 app.get("/api/endpoints",owner,(_q,r)=>r.json(readJson(endpointsFile,[])));
 app.delete("/api/endpoints",owner,(_q,r)=>{writeJson(endpointsFile,[]);r.json({ok:true})});
 app.get("/api/secrets",owner,(_q,r)=>{const v=readJson(vaultFile,{});r.json({secrets:Object.entries(v).map(([name,x])=>({name,updatedAt:x.updatedAt}))})});
