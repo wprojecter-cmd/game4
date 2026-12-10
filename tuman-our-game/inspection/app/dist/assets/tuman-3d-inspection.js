@@ -44,7 +44,7 @@
     if (!Number.isFinite(rho) || rho <= 0) throw new Error("Не удалось преобразовать координаты.");
     const theta = Math.atan2(X,dy);
     const lat = (2*Math.atan(Math.exp(Math.log(F/rho)/n))-Math.PI/2)/rad;
-    const lon = theta/n/rad+p.rotate[0];
+    const lon = theta/n/rad-p.rotate[0];
     return [lon,lat];
   }
   function setStatus(message) {
