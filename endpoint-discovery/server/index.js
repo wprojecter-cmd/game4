@@ -64,8 +64,8 @@ app.post("/api/discover", (q,r) => {
  const all=readJson(endpointsFile,[]);let added=0;
  for(const candidate of candidates){
   if(typeof candidate!=="string"||candidate.length>2048)continue;
-  const clean=safeUrl(new URL(candidate,page.origin).toString());if(!clean)continue;
-  const u=new URL(clean);if(!["http:","https:"].includes(u.protocol))continue;
+  let clean,u;try{clean=safeUrl(new URL(candidate,page.origin).toString());if(!clean)continue;u=new URL(clean)}catch{continue}
+  if(!["http:","https:"].includes(u.protocol))continue;
   if(u.hostname!==session.targetHost&&!u.hostname.endsWith("."+session.targetHost))continue;
   if(all.some(x=>x.url===clean&&x.source==="code"))continue;
   all.unshift({id:crypto.randomUUID(),origin:u.origin,url:clean,method:"UNKNOWN",status:null,resourceType:"script-analysis",bodyKeys:[],observedAt:new Date().toISOString(),count:0,source:"code",sourceFile:source.pathname});
