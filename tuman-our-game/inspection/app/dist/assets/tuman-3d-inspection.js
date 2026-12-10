@@ -125,7 +125,9 @@
       if (keys.has("KeyD")||keys.has("ArrowRight")) camera.moveRight(speed*dt);
       const carto = camera.positionCartographic;
       if (carto) {
-        const ground = v.scene.globe.getHeight(carto);
+        let ground = null;
+        try { ground = v.scene.sampleHeight ? v.scene.sampleHeight(carto) : null; } catch (_) {}
+        if (ground == null && v.scene.globe && v.scene.globe.show) ground = v.scene.globe.getHeight(carto);
         if (ground != null && carto.height < ground+1.7) {
           camera.setView({destination:C.Cartesian3.fromRadians(carto.longitude,carto.latitude,ground+1.7),orientation:{heading:camera.heading,pitch:camera.pitch,roll:camera.roll}});
         }
@@ -310,29 +312,27 @@
         destination:C.Cartesian3.fromDegrees(context.lon,context.lat,height+1.8),
         orientation:{heading:0,pitch:0,roll:0}
       });
-      // Fetch and decode the first image as a CORS-safe blob URL before attaching the shader.
-      // Passing the ArcGIS URL directly to TextureUniform can fail silently in Cesium's texture loader.
-      const initialBounds = getVisibleSatelliteBounds(C, viewer, context);
-      const satelliteUrl = await preloadSatelliteImage(initialBounds);
-      satelliteCurrentImageUrl = satelliteUrl;
-      const imagery = await C.IonImageryProvider.fromAssetId(2);
-      viewer.imageryLayers.addImageryProvider(imagery);
-      let buildings = null;
+      // Google Photorealistic 3D Tiles contain textured terrain and buildings.
+      // They replace the globe imagery/terrain in covered areas; OSM remains the fallback
+      // only when the ion asset cannot be loaded for this account.
       try {
-        buildings = await C.createOsmBuildingsAsync();
-        buildings.customShader = createSatelliteDrape(C, initialBounds, satelliteUrl);
+        setStatus("Загружаем фотограмметрические 3D Tiles Google…");
+        const photorealistic = await C.Cesium3DTileset.fromIonAssetId(2275207);
+        photorealistic.showCreditsOnScreen = true;
+        viewer.scene.primitives.add(photorealistic);
+        viewer.scene.globe.show = false;
+      } catch (tilesError) {
+        console.warn("Google Photorealistic 3D Tiles unavailable; using terrain + OSM fallback:", tilesError);
+        viewer.scene.globe.show = true;
+        const imagery = await C.IonImageryProvider.fromAssetId(2);
+        viewer.imageryLayers.addImageryProvider(imagery);
+        const buildings = await C.createOsmBuildingsAsync();
         viewer.scene.primitives.add(buildings);
-        satelliteLastBounds = initialBounds;
-        satelliteLastCamera = null;
-        if (satellitePostRenderRemove) satellitePostRenderRemove();
-        satellitePostRenderRemove = viewer.scene.postRender.addEventListener(() => trackSatelliteCamera(C, buildings, context));
-      } catch (e) {
-        console.warn("OSM 3D buildings / satellite projection unavailable:", e);
       }
       const lines=addFrontLine(C,context.view,context.grid,viewer);
       startControls(C,viewer,status);
       document.getElementById("tuman3d-lock").onclick=()=>sceneEl.requestPointerLock && sceneEl.requestPointerLock();
-      setStatus("3D-осмотр готов. Спутниковая проекция охватывает область камеры и обновляется при перемещении. Линия фронта: "+lines+" сегм.");
+      setStatus("3D-осмотр готов. Фотограмметрические 3D Tiles Google загружены (при наличии покрытия). Линия фронта: "+lines+" сегм.");
       viewer.scene.requestRender();
     } catch (err) {
       console.error("Tuman 3D inspection:",err);
