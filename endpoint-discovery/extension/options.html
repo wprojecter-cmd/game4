@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Endpoint Discovery Bridge Settings</title><style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#0b1220;color:#e8eefb;font:15px system-ui,sans-serif}.wrap{max-width:760px;margin:48px auto;padding:0 20px}.panel{background:#131f33;border:1px solid #293b58;border-radius:16px;padding:28px}h1{margin:0 0 8px;font-size:26px}p{color:#a9bad5;line-height:1.5}.field{display:block;margin:22px 0}.field span{display:block;margin-bottom:8px;color:#c9d6eb}input{width:100%;padding:13px;border:1px solid #3b5274;border-radius:9px;background:#08111f;color:#fff;font:inherit}input[type=checkbox]{width:auto;transform:scale(1.2);margin-right:10px}button{border:0;border-radius:9px;padding:12px 18px;background:#3568db;color:white;font-weight:600;cursor:pointer;margin:8px 8px 0 0}button.secondary{background:#293b58}.status{margin-top:18px;padding:12px;border-radius:9px;background:#0b1729;color:#b8c9e3;white-space:pre-wrap}.hint{font-size:13px;color:#8fa4c4}.row{display:flex;align-items:center;gap:10px;margin-top:18px}.row label{color:#d6e1f3}
+</style></head><body><main class="wrap"><section class="panel"><h1>Endpoint Discovery Bridge</h1><p>Настройки сохраняются в локальном хранилище Chrome и не исчезают при закрытии страницы.</p>
+<label class="field"><span>Target Domain</span><input id="host" placeholder="example.com" autocomplete="off"></label>
+<label class="field"><span>Backend URL (порт 4180)</span><input id="server" placeholder="https://your-codespace-4180.app.github.dev" autocomplete="url"></label>
+<label class="field"><span>Bridge Token</span><input id="token" type="password" placeholder="Вставь BRIDGE_TOKEN из локального .env" autocomplete="off"></label>
+<div class="row"><label><input id="enabled" type="checkbox">Включить Live Capture</label></div>
+<div><button id="save">Save Settings</button><button class="secondary" id="test">Test Connection</button></div>
+<div class="status" id="status" role="status">Загружаю сохранённые настройки…</div>
+<p class="hint">Bridge отправляет только URL (с маскировкой чувствительных query-параметров), HTTP-метод и статус. Пароли, cookies и значения заголовков не собираются. Используй только на сайтах, которыми владеешь или имеешь разрешение тестировать.</p>
+</section></main><script src="options.js"></script></body></html>
