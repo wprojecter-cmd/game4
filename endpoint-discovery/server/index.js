@@ -1,0 +1,53 @@
+import express from "express";
+import session from "express-session";
+import helmet from "helmet";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const app = express();
+const port = Number(process.env.PORT || 4180);
+const dataDir = path.join(root, "data");
+const endpointsFile = path.join(dataDir, "endpoints.json");
+const vaultFile = path.join(dataDir, "vault.enc");
+for (const key of ["OWNER_PASSWORD","SESSION_SECRET","VAULT_KEY","BRIDGE_TOKEN"]) {
+  if (!process.env[key]) { console.error("Missing environment variable: " + key); process.exit(1); }
+}
+if (!/^[a-f0-9]{64}$/i.test(process.env.VAULT_KEY)) { console.error("VAULT_KEY must be 64 hex characters"); process.exit(1); }
+fs.mkdirSync(dataDir,{recursive:true,mode:0o700});
+app.disable("x-powered-by");
+app.use(helmet({contentSecurityPolicy:false}));
+app.use(express.json({limit:"256kb"}));
+app.use(session({name:"endpoint_discovery_owner",secret:process.env.SESSION_SECRET,resave:false,saveUninitialized:false,cookie:{httpOnly:true,sameSite:"strict",secure:"auto",maxAge:7200000}}));
+const readJson=(file,fallback)=>{try{return JSON.parse(fs.readFileSync(file,"utf8"))}catch{return fallback}};
+const writeJson=(file,data)=>fs.writeFileSync(file,JSON.stringify(data,null,2),{mode:0o600});
+const key=Buffer.from(process.env.VAULT_KEY,"hex");
+function encrypt(value){const iv=crypto.randomBytes(12);const c=crypto.createCipheriv("aes-256-gcm",key,iv);const data=Buffer.concat([c.update(value,"utf8"),c.final()]);return {iv:iv.toString("base64"),tag:c.getAuthTag().toString("base64"),data:data.toString("base64"),updatedAt:new Date().toISOString()}}
+function decrypt(v){const d=crypto.createDecipheriv("aes-256-gcm",key,Buffer.from(v.iv,"base64"));d.setAuthTag(Buffer.from(v.tag,"base64"));return Buffer.concat([d.update(Buffer.from(v.data,"base64")),d.final()]).toString("utf8")}
+const hash=s=>crypto.createHash("sha256").update(String(s)).digest();
+const same=(a,b)=>a.length===b.length&&crypto.timingSafeEqual(a,b);
+function owner(req,res,next){if(!req.session.owner)return res.status(401).json({error:"Owner login required"});next()}
+function safeUrl(raw){try{const u=new URL(raw);for(const k of [...u.searchParams.keys()])if(/token|auth|session|cookie|secret|password|api.?key|signature|credential/i.test(k))u.searchParams.set(k,"[REDACTED]");return u.toString()}catch{return null}}
+app.get("/api/health",(_q,r)=>r.json({ok:true,service:"endpoint-discovery"}));
+app.get("/api/session",(q,r)=>r.json({authenticated:!!q.session.owner}));
+app.post("/api/login",(q,r)=>{if(!same(hash(q.body?.password||""),hash(process.env.OWNER_PASSWORD)))return r.status(401).json({error:"Invalid password"});q.session.owner=true;r.json({ok:true})});
+app.post("/api/logout",owner,(q,r)=>q.session.destroy(()=>r.json({ok:true})));
+app.post("/api/capture",(q,r)=>{
+ if(!same(Buffer.from(q.get("x-bridge-token")||""),Buffer.from(process.env.BRIDGE_TOKEN)))return r.status(401).json({error:"Invalid bridge token"});
+ const url=safeUrl(String(q.body?.url||""));if(!url)return r.status(400).json({error:"Invalid URL"});
+ const parsed=new URL(url);if(!["http:","https:"].includes(parsed.protocol))return r.status(400).json({error:"Unsupported URL"});
+ const item={id:crypto.randomUUID(),origin:parsed.origin,url,method:String(q.body?.method||"GET").toUpperCase().slice(0,12),status:Number.isInteger(q.body?.status)?q.body.status:null,resourceType:String(q.body?.resourceType||"other").slice(0,30),bodyKeys:[...new Set((Array.isArray(q.body?.bodyKeys)?q.body.bodyKeys:[]).filter(x=>typeof x==="string").slice(0,60))],observedAt:new Date().toISOString()};
+ const all=readJson(endpointsFile,[]);const old=all.find(x=>x.method===item.method&&x.url===item.url);
+ if(old){old.status=item.status??old.status;old.observedAt=item.observedAt;old.count=(old.count||1)+1;old.bodyKeys=item.bodyKeys.length?item.bodyKeys:old.bodyKeys}else all.unshift({...item,count:1});
+ writeJson(endpointsFile,all.slice(0,5000));r.json({ok:true});
+});
+app.get("/api/endpoints",owner,(_q,r)=>r.json(readJson(endpointsFile,[])));
+app.delete("/api/endpoints",owner,(_q,r)=>{writeJson(endpointsFile,[]);r.json({ok:true})});
+app.get("/api/secrets",owner,(_q,r)=>{const v=readJson(vaultFile,{});r.json({secrets:Object.entries(v).map(([name,x])=>({name,updatedAt:x.updatedAt}))})});
+app.post("/api/secrets",owner,(q,r)=>{const name=String(q.body?.name||"").trim(),value=String(q.body?.value||"");if(!/^[A-Z][A-Z0-9_]{1,63}$/.test(name)||!value||value.length>8192)return r.status(400).json({error:"Invalid variable name or value"});const v=readJson(vaultFile,{});v[name]=encrypt(value);writeJson(vaultFile,v);r.json({ok:true,name})});
+app.post("/api/secrets/:name/reveal",owner,(q,r)=>{if(!same(hash(q.body?.password||""),hash(process.env.OWNER_PASSWORD)))return r.status(401).json({error:"Password confirmation failed"});const v=readJson(vaultFile,{});if(!v[q.params.name])return r.status(404).json({error:"Variable not found"});try{r.json({name:q.params.name,value:decrypt(v[q.params.name])})}catch{r.status(500).json({error:"Vault key mismatch"})}});
+app.delete("/api/secrets/:name",owner,(q,r)=>{const v=readJson(vaultFile,{});delete v[q.params.name];writeJson(vaultFile,v);r.json({ok:true})});
+app.use(express.static(path.join(root,"public")));
+app.listen(port,process.env.HOST||"127.0.0.1",()=>console.log("Endpoint Discovery listening on port "+port));
