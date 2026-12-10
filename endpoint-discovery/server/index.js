@@ -12,7 +12,9 @@ const port = Number(process.env.PORT || 4180);
 const dataDir = path.join(root, "data");
 const endpointsFile = path.join(dataDir, "endpoints.json");
 const vaultFile = path.join(dataDir, "vault.enc");
-for (const key of ["OWNER_PASSWORD","SESSION_SECRET","VAULT_KEY","BRIDGE_TOKEN"]) {
+const settingsFile = path.join(dataDir, "settings.json");
+const bridgeSessions = new Map();
+for (const key of ["OWNER_PASSWORD","SESSION_SECRET","VAULT_KEY"]) {
   if (!process.env[key]) { console.error("Missing environment variable: " + key); process.exit(1); }
 }
 if (!/^[a-f0-9]{64}$/i.test(process.env.VAULT_KEY)) { console.error("VAULT_KEY must be 64 hex characters"); process.exit(1); }
@@ -35,14 +37,18 @@ app.get("/api/session",(q,r)=>r.json({authenticated:!!q.session.owner}));
 app.post("/api/login",(q,r)=>{if(!same(hash(q.body?.password||""),hash(process.env.OWNER_PASSWORD)))return r.status(401).json({error:"Invalid password"});q.session.owner=true;r.json({ok:true})});
 app.post("/api/logout",owner,(q,r)=>q.session.destroy(()=>r.json({ok:true})));
 app.post("/api/capture",(q,r)=>{
- if(!same(Buffer.from(q.get("x-bridge-token")||""),Buffer.from(process.env.BRIDGE_TOKEN)))return r.status(401).json({error:"Invalid bridge token"});
+ const token=q.get("x-bridge-token")||"";const session=bridgeSessions.get(token);if(!session||session.expiresAt<Date.now())return r.status(401).json({error:"Bridge session expired. Start the extension again."});
  const url=safeUrl(String(q.body?.url||""));if(!url)return r.status(400).json({error:"Invalid URL"});
- const parsed=new URL(url);if(!["http:","https:"].includes(parsed.protocol))return r.status(400).json({error:"Unsupported URL"});
+ const parsed=new URL(url);if(!["http:","https:"].includes(parsed.protocol))return r.status(400).json({error:"Unsupported URL"});if(parsed.hostname!==session.targetHost&&!parsed.hostname.endsWith("."+session.targetHost))return r.status(403).json({error:"Host is not allowed"});
  const item={id:crypto.randomUUID(),origin:parsed.origin,url,method:String(q.body?.method||"GET").toUpperCase().slice(0,12),status:Number.isInteger(q.body?.status)?q.body.status:null,resourceType:String(q.body?.resourceType||"other").slice(0,30),bodyKeys:[...new Set((Array.isArray(q.body?.bodyKeys)?q.body.bodyKeys:[]).filter(x=>typeof x==="string").slice(0,60))],observedAt:new Date().toISOString()};
  const all=readJson(endpointsFile,[]);const old=all.find(x=>x.method===item.method&&x.url===item.url);
  if(old){old.status=item.status??old.status;old.observedAt=item.observedAt;old.count=(old.count||1)+1;old.bodyKeys=item.bodyKeys.length?item.bodyKeys:old.bodyKeys}else all.unshift({...item,count:1});
  writeJson(endpointsFile,all.slice(0,5000));r.json({ok:true});
 });
+app.get("/api/settings",owner,(_q,r)=>{const s=readJson(settingsFile,{targetHost:"",captureEnabled:true});r.json(s)});
+app.put("/api/settings",owner,(q,r)=>{const targetHost=String(q.body?.targetHost||"").trim().toLowerCase().replace(/^https?:\\/\\//,"").replace(/\\/.*$/,"");if(!/^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(targetHost))return r.status(400).json({error:"Enter a valid domain, e.g. example.com"});const settings={targetHost,captureEnabled:true,updatedAt:new Date().toISOString()};writeJson(settingsFile,settings);for(const [t,v] of bridgeSessions)if(v.targetHost!==targetHost)bridgeSessions.delete(t);r.json({ok:true,...settings})});
+app.get("/api/bridge/config",owner,(q,r)=>{const settings=readJson(settingsFile,{targetHost:""});if(!settings.targetHost)return r.status(400).json({error:"Save an allowed domain in Endpoint Discovery first"});const token=crypto.randomBytes(32).toString("hex");bridgeSessions.set(token,{targetHost:settings.targetHost,expiresAt:Date.now()+8*60*60*1000});r.json({ok:true,targetHost:settings.targetHost,token,expiresAt:new Date(Date.now()+8*60*60*1000).toISOString()})});
+app.post("/api/bridge/stop",(q,r)=>{const token=q.get("x-bridge-token")||"";bridgeSessions.delete(token);r.json({ok:true})});
 app.get("/api/endpoints",owner,(_q,r)=>r.json(readJson(endpointsFile,[])));
 app.delete("/api/endpoints",owner,(_q,r)=>{writeJson(endpointsFile,[]);r.json({ok:true})});
 app.get("/api/secrets",owner,(_q,r)=>{const v=readJson(vaultFile,{});r.json({secrets:Object.entries(v).map(([name,x])=>({name,updatedAt:x.updatedAt}))})});
