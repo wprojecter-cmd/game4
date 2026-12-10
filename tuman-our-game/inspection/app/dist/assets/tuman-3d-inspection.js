@@ -1,7 +1,7 @@
 (() => {
   const TOKEN_KEY = "tuman.cesiumToken";
   let menu = null, panel = null, viewer = null, frame = 0, keys = new Set(), active = false;
-  let satelliteObjectUrls = [], satellitePostRenderRemove = null, satelliteLastBounds = null, satelliteLastCamera = null, satelliteRequestId = 0, satelliteCurrentImageUrl = null;
+  let satelliteObjectUrls = [], satellitePostRenderRemove = null, satelliteLastBounds = null, satelliteLastCamera = null, satelliteRequestId = 0, satelliteCurrentImageUrl = null, satelliteRefreshBusy = false, satelliteRefreshPending = false;
   let pointerMove = null, keyDown = null, keyUp = null, satelliteRefreshTimer = 0;
   const css = [
     '#tuman3d-menu{position:fixed;z-index:10001;min-width:176px;padding:6px;background:#151b20;border:1px solid #59634d;border-radius:8px;box-shadow:0 12px 32px #0009}',
@@ -152,7 +152,7 @@
     }
     const lonSpan = Math.max(0.002, east-west);
     const latSpan = Math.max(0.002, north-south);
-    const padLon = lonSpan*0.12, padLat = latSpan*0.12;
+    const padLon = lonSpan*0.35, padLat = latSpan*0.35;
     west -= padLon; east += padLon;
     south = Math.max(-85, south-padLat);
     north = Math.min(85, north+padLat);
@@ -225,21 +225,26 @@
   }
   async function refreshSatelliteProjection(C, buildings, context) {
     if (!viewer || !buildings) return;
+    if (satelliteRefreshBusy) { satelliteRefreshPending = true; return; }
+    satelliteRefreshBusy = true;
     const requestId = ++satelliteRequestId;
     const bounds = getVisibleSatelliteBounds(C, viewer, context);
-    // Apply immediately using the last available image while the next image streams.
-    const immediateUrl = satelliteCurrentImageUrl || satelliteImageUrl(bounds);
-    buildings.customShader = createSatelliteDrape(C, bounds, immediateUrl);
-    satelliteLastBounds = bounds;
-    viewer.scene.requestRender();
     try {
+      // Keep the last valid projection visible while the next camera-area image loads.
       const loadedUrl = await preloadSatelliteImage(bounds);
       if (!viewer || !buildings || requestId !== satelliteRequestId) return;
-      satelliteCurrentImageUrl = loadedUrl;
       buildings.customShader = createSatelliteDrape(C, bounds, loadedUrl);
+      satelliteCurrentImageUrl = loadedUrl;
+      satelliteLastBounds = bounds;
       viewer.scene.requestRender();
     } catch (error) {
       console.warn("Satellite projection refresh failed:", error);
+    } finally {
+      satelliteRefreshBusy = false;
+      if (satelliteRefreshPending) {
+        satelliteRefreshPending = false;
+        scheduleSatelliteRefresh(C, buildings, context);
+      }
     }
   }
   function satelliteBoundsChanged(previous, next) {
@@ -248,10 +253,10 @@
     const newW=Math.max(0.001,next.east-next.west), newH=Math.max(0.001,next.north-next.south);
     const oldLon=(previous.west+previous.east)/2, oldLat=(previous.south+previous.north)/2;
     const newLon=(next.west+next.east)/2, newLat=(next.south+next.north)/2;
-    return Math.abs(newLon-oldLon)>oldW*0.12 ||
-      Math.abs(newLat-oldLat)>oldH*0.12 ||
-      Math.abs(newW-oldW)/oldW>0.12 ||
-      Math.abs(newH-oldH)/oldH>0.12;
+    return Math.abs(newLon-oldLon)>oldW*0.06 ||
+      Math.abs(newLat-oldLat)>oldH*0.06 ||
+      Math.abs(newW-oldW)/oldW>0.06 ||
+      Math.abs(newH-oldH)/oldH>0.06;
   }
   function trackSatelliteCamera(C, buildings, context) {
     if (!viewer || !buildings) return;
@@ -269,11 +274,12 @@
     if (satelliteBoundsChanged(satelliteLastBounds,bounds)) scheduleSatelliteRefresh(C,buildings,context);
   }
   function scheduleSatelliteRefresh(C, buildings, context) {
-    if (satelliteRefreshTimer) clearTimeout(satelliteRefreshTimer);
+    // Throttle instead of debounce: camera movement must not postpone updates forever.
+    if (satelliteRefreshTimer) return;
     satelliteRefreshTimer = setTimeout(() => {
       satelliteRefreshTimer = 0;
       refreshSatelliteProjection(C, buildings, context);
-    }, 80);
+    }, 250);
   }
   async function openScene(context, token) {
     const sceneEl = document.getElementById("tuman3d-scene");
