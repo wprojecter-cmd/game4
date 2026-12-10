@@ -1,7 +1,7 @@
 (() => {
   const TOKEN_KEY = "tuman.cesiumToken";
   let menu = null, panel = null, viewer = null, frame = 0, keys = new Set(), active = false;
-  let pointerMove = null, keyDown = null, keyUp = null;
+  let pointerMove = null, keyDown = null, keyUp = null, satelliteObjectUrl = null;
   const css = [
     '#tuman3d-menu{position:fixed;z-index:10001;min-width:176px;padding:6px;background:#151b20;border:1px solid #59634d;border-radius:8px;box-shadow:0 12px 32px #0009}',
     '#tuman3d-menu button,#tuman3d-toolbar button,#tuman3d-token button{font:600 13px Arial,sans-serif;cursor:pointer;border:1px solid #68764f;border-radius:6px;background:#34452d;color:#f3eedc;padding:9px 13px}',
@@ -134,9 +134,9 @@
     frame = requestAnimationFrame(tick);
     status.textContent = "WASD — движение · мышь — обзор · Shift — быстрее. Нажми «Захватить мышь».";
   }
-  function createSatelliteDrape(C, context) {
+  function satelliteImageUrl(context) {
     // A local satellite patch is projected in geographic coordinates onto OSM building meshes.
-    const latSpan = 0.018;
+    const latSpan = 0.06;
     const lonSpan = latSpan / Math.max(0.25, Math.cos(context.lat * Math.PI / 180));
     const bounds = {
       west: context.lon - lonSpan / 2,
@@ -150,6 +150,35 @@
       format: "jpg", f: "image"
     });
     const imageUrl = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?" + params.toString();
+    return imageUrl;
+  }
+  async function preloadSatelliteImage(context) {
+    const url = satelliteImageUrl(context);
+    try {
+      const response = await fetch(url, {mode:"cors", cache:"force-cache"});
+      if (!response.ok) throw new Error("Satellite image HTTP " + response.status);
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const image = new Image();
+      image.src = objectUrl;
+      await image.decode();
+      if (satelliteObjectUrl) URL.revokeObjectURL(satelliteObjectUrl);
+      satelliteObjectUrl = objectUrl;
+      return objectUrl;
+    } catch (error) {
+      console.warn("Satellite image preload failed; using direct URL:", error);
+      return url;
+    }
+  }
+  function createSatelliteDrape(C, context, imageUrl) {
+    const latSpan = 0.06;
+    const lonSpan = latSpan / Math.max(0.25, Math.cos(context.lat * Math.PI / 180));
+    const bounds = {
+      west: context.lon - lonSpan / 2,
+      south: context.lat - latSpan / 2,
+      east: context.lon + lonSpan / 2,
+      north: context.lat + latSpan / 2
+    };
     return new C.CustomShader({
       mode: C.CustomShaderMode.MODIFY_MATERIAL,
       uniforms: {
@@ -210,13 +239,14 @@
       viewer.scene.globe.depthTestAgainstTerrain = true;
       viewer.scene.globe.enableLighting = true;
       viewer.scene.screenSpaceCameraController.enableCollisionDetection = true;
+      const satelliteUrl = await preloadSatelliteImage(context);
       const terrain = await C.createWorldTerrainAsync({requestVertexNormals:true,requestWaterMask:true});
       viewer.terrainProvider = terrain;
       const imagery = await C.IonImageryProvider.fromAssetId(2);
       viewer.imageryLayers.addImageryProvider(imagery);
       try {
         const buildings = await C.createOsmBuildingsAsync();
-        buildings.customShader = createSatelliteDrape(C, context);
+        buildings.customShader = createSatelliteDrape(C, context, satelliteUrl);
         viewer.scene.primitives.add(buildings);
       } catch (e) {
         console.warn("OSM 3D buildings / satellite projection unavailable:", e);
@@ -258,6 +288,7 @@
   function closePanel() {
     stopControls();
     if (viewer) { viewer.destroy(); viewer=null; }
+    if (satelliteObjectUrl) { URL.revokeObjectURL(satelliteObjectUrl); satelliteObjectUrl=null; }
     if (panel) { panel.remove(); panel=null; }
   }
   function showPanel(context) {
