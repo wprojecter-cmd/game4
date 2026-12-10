@@ -214,7 +214,13 @@
       viewer.terrainProvider = terrain;
       const imagery = await C.IonImageryProvider.fromAssetId(2);
       viewer.imageryLayers.addImageryProvider(imagery);
-      try {\n        const buildings = await C.createOsmBuildingsAsync();\n        buildings.customShader = createSatelliteDrape(C, context);\n        viewer.scene.primitives.add(buildings);\n      } catch (e) { console.warn("OSM 3D buildings / satellite projection unavailable:",e); }
+      try {
+        const buildings = await C.createOsmBuildingsAsync();
+        buildings.customShader = createSatelliteDrape(C, context);
+        viewer.scene.primitives.add(buildings);
+      } catch (e) {
+        console.warn("OSM 3D buildings / satellite projection unavailable:", e);
+      }
       let height=0;
       try {
         const sampled=await C.sampleTerrainMostDetailed(terrain,[C.Cartographic.fromDegrees(context.lon,context.lat)]);
