@@ -53,7 +53,11 @@
     if (el) el.textContent = message;
   }
   function loadCesium() {
-    if (window.Cesium) return Promise.resolve(window.Cesium);
+    // Tuman requires Cesium 1.130 for OSM 3D Tileset imageryLayers.
+    // Do not accept an older global Cesium instance loaded by another page module.
+    if (window.Cesium && window.Cesium.VERSION === "1.130") {
+      return Promise.resolve(window.Cesium);
+    }
     if (window.__tumanCesiumLoading) return window.__tumanCesiumLoading;
     window.__tumanCesiumLoading = new Promise((resolve,reject) => {
       if (!document.querySelector('link[data-tuman-cesium]')) {
