@@ -312,22 +312,36 @@
         destination:C.Cartesian3.fromDegrees(context.lon,context.lat,height+1.8),
         orientation:{heading:0,pitch:0,roll:0}
       });
-      // Google Photorealistic 3D Tiles contain textured terrain and buildings.
-      // They replace the globe imagery/terrain in covered areas; OSM remains the fallback
-      // only when the ion asset cannot be loaded for this account.
+      // Match My Subscribers I: add Cesium Ion satellite imagery directly to OSM 3D Tiles.
+      // The globe layer textures terrain; the separate tileset imagery layer textures building surfaces.
+      setStatus("Загружаем спутниковые текстуры и 3D-здания…");
+      const globeImagery = await C.IonImageryProvider.fromAssetId(2);
+      if (!viewer || viewer.isDestroyed()) return;
+      viewer.imageryLayers.removeAll();
+      viewer.imageryLayers.addImageryProvider(globeImagery);
+      let buildings = null;
       try {
-        setStatus("Загружаем фотограмметрические 3D Tiles Google…");
-        const photorealistic = await C.Cesium3DTileset.fromIonAssetId(2275207);
-        photorealistic.showCreditsOnScreen = true;
-        viewer.scene.primitives.add(photorealistic);
-        viewer.scene.globe.show = false;
-      } catch (tilesError) {
-        console.warn("Google Photorealistic 3D Tiles unavailable; using terrain + OSM fallback:", tilesError);
-        viewer.scene.globe.show = true;
-        const imagery = await C.IonImageryProvider.fromAssetId(2);
-        viewer.imageryLayers.addImageryProvider(imagery);
-        const buildings = await C.createOsmBuildingsAsync();
+        const buildingImagery = await C.IonImageryProvider.fromAssetId(2);
+        if (!viewer || viewer.isDestroyed()) return;
+        buildings = await C.createOsmBuildingsAsync({
+          enableShowOutline: false,
+          showOutline: false
+        });
+        if (!viewer || viewer.isDestroyed()) {
+          buildings.destroy();
+          return;
+        }
+        // This is the exact My Subscribers I technique:
+        // imagery is attached to the OSM 3D Tileset, not projected by a CustomShader.
+        buildings.imageryLayers.addImageryProvider(buildingImagery);
         viewer.scene.primitives.add(buildings);
+        viewer.scene.globe.show = true;
+        viewer.scene.requestRender();
+        console.info("Tuman: satellite imagery attached to OSM 3D buildings.");
+      } catch (buildingError) {
+        console.error("OSM building satellite imagery failed:", buildingError);
+        viewer.scene.globe.show = true;
+        setStatus("Спутниковая карта загружена, но текстуры зданий не подключились: " + (buildingError.message || buildingError));
       }
       const lines=addFrontLine(C,context.view,context.grid,viewer);
       startControls(C,viewer,status);
