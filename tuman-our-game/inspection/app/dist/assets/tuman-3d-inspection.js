@@ -1,7 +1,7 @@
 (() => {
   const TOKEN_KEY = "tuman.cesiumToken";
   let menu = null, panel = null, viewer = null, frame = 0, keys = new Set(), active = false;
-  let pointerMove = null, keyDown = null, keyUp = null, satelliteObjectUrl = null;
+  let pointerMove = null, keyDown = null, keyUp = null, satelliteObjectUrl = null, satelliteRefreshTimer = 0, satelliteRefreshBusy = false, satelliteRefreshPending = false, cameraChangedRemove = null;
   const css = [
     '#tuman3d-menu{position:fixed;z-index:10001;min-width:176px;padding:6px;background:#151b20;border:1px solid #59634d;border-radius:8px;box-shadow:0 12px 32px #0009}',
     '#tuman3d-menu button,#tuman3d-toolbar button,#tuman3d-token button{font:600 13px Arial,sans-serif;cursor:pointer;border:1px solid #68764f;border-radius:6px;background:#34452d;color:#f3eedc;padding:9px 13px}',
@@ -134,51 +134,53 @@
     frame = requestAnimationFrame(tick);
     status.textContent = "WASD — движение · мышь — обзор · Shift — быстрее. Нажми «Захватить мышь».";
   }
-  function satelliteImageUrl(context) {
-    // A local satellite patch is projected in geographic coordinates onto OSM building meshes.
-    const latSpan = 0.06;
-    const lonSpan = latSpan / Math.max(0.25, Math.cos(context.lat * Math.PI / 180));
-    const bounds = {
-      west: context.lon - lonSpan / 2,
-      south: context.lat - latSpan / 2,
-      east: context.lon + lonSpan / 2,
-      north: context.lat + latSpan / 2
-    };
+  function getVisibleSatelliteBounds(C, v, context) {
+    const rect = v.camera.computeViewRectangle(v.scene.globe.ellipsoid);
+    let west, south, east, north;
+    if (rect && [rect.west,rect.south,rect.east,rect.north].every(Number.isFinite)) {
+      west = C.Math.toDegrees(rect.west);
+      south = C.Math.toDegrees(rect.south);
+      east = C.Math.toDegrees(rect.east);
+      north = C.Math.toDegrees(rect.north);
+      if (east < west) east += 360;
+    } else {
+      const latSpan = 0.06;
+      const lonSpan = latSpan / Math.max(0.25, Math.cos(context.lat * Math.PI / 180));
+      west = context.lon-lonSpan/2; east = context.lon+lonSpan/2;
+      south = context.lat-latSpan/2; north = context.lat+latSpan/2;
+    }
+    const lonSpan = Math.max(0.002, east-west);
+    const latSpan = Math.max(0.002, north-south);
+    const padLon = lonSpan*0.12, padLat = latSpan*0.12;
+    west -= padLon; east += padLon;
+    south = Math.max(-85, south-padLat);
+    north = Math.min(85, north+padLat);
+    // Keep the ArcGIS export request bounded; the next camera update will refresh it as needed.
+    if (east-west > 35) { const c=(west+east)/2; west=c-17.5; east=c+17.5; }
+    return {west,south,east,north};
+  }
+  function satelliteImageUrl(bounds) {
     const params = new URLSearchParams({
       bbox: [bounds.west,bounds.south,bounds.east,bounds.north].join(","),
       bboxSR: "4326", imageSR: "4326", size: "2048,2048",
       format: "jpg", f: "image"
     });
-    const imageUrl = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?" + params.toString();
-    return imageUrl;
+    return "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?" + params.toString();
   }
-  async function preloadSatelliteImage(context) {
-    const url = satelliteImageUrl(context);
-    try {
-      const response = await fetch(url, {mode:"cors", cache:"force-cache"});
-      if (!response.ok) throw new Error("Satellite image HTTP " + response.status);
-      const blob = await response.blob();
-      const objectUrl = URL.createObjectURL(blob);
-      const image = new Image();
-      image.src = objectUrl;
-      await image.decode();
-      if (satelliteObjectUrl) URL.revokeObjectURL(satelliteObjectUrl);
-      satelliteObjectUrl = objectUrl;
-      return objectUrl;
-    } catch (error) {
-      console.warn("Satellite image preload failed; using direct URL:", error);
-      return url;
-    }
+  async function preloadSatelliteImage(bounds) {
+    const url = satelliteImageUrl(bounds);
+    const response = await fetch(url, {mode:"cors", cache:"force-cache"});
+    if (!response.ok) throw new Error("Satellite image HTTP " + response.status);
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const image = new Image();
+    image.src = objectUrl;
+    await image.decode();
+    if (satelliteObjectUrl) URL.revokeObjectURL(satelliteObjectUrl);
+    satelliteObjectUrl = objectUrl;
+    return objectUrl;
   }
-  function createSatelliteDrape(C, context, imageUrl) {
-    const latSpan = 0.06;
-    const lonSpan = latSpan / Math.max(0.25, Math.cos(context.lat * Math.PI / 180));
-    const bounds = {
-      west: context.lon - lonSpan / 2,
-      south: context.lat - latSpan / 2,
-      east: context.lon + lonSpan / 2,
-      north: context.lat + latSpan / 2
-    };
+  function createSatelliteDrape(C, bounds, imageUrl) {
     return new C.CustomShader({
       mode: C.CustomShaderMode.MODIFY_MATERIAL,
       uniforms: {
@@ -212,14 +214,43 @@
             (latDeg - u_geoBounds.y) / (u_geoBounds.w - u_geoBounds.y)
           );
           if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
-            vec3 aerial = texture(u_satellite, uv).rgb;
+            vec3 aerial = texture(u_satellite, vec2(uv.x, 1.0-uv.y)).rgb;
             vec3 aerialLinear = pow(max(aerial, vec3(0.0)), vec3(2.2));
-            material.diffuse = mix(material.diffuse, aerialLinear, 0.9);
+            material.diffuse = mix(material.diffuse, aerialLinear, 0.96);
             material.roughness = max(material.roughness, 0.82);
           }
         }
       `
     });
+  }
+  async function refreshSatelliteProjection(C, buildings, context) {
+    if (!viewer || !buildings) return;
+    if (satelliteRefreshBusy) { satelliteRefreshPending = true; return; }
+    satelliteRefreshBusy = true;
+    try {
+      const bounds = getVisibleSatelliteBounds(C, viewer, context);
+      const url = await preloadSatelliteImage(bounds);
+      if (!viewer || !buildings) return;
+      buildings.customShader = createSatelliteDrape(C, bounds, url);
+      viewer.scene.requestRender();
+      setStatus("Спутниковая проекция обновлена для текущей области видимости.");
+    } catch (error) {
+      console.warn("Satellite projection refresh failed:", error);
+      setStatus("Спутниковая проекция временно не обновилась; предыдущая текстура сохранена.");
+    } finally {
+      satelliteRefreshBusy = false;
+      if (satelliteRefreshPending) {
+        satelliteRefreshPending = false;
+        scheduleSatelliteRefresh(C, buildings, context);
+      }
+    }
+  }
+  function scheduleSatelliteRefresh(C, buildings, context) {
+    if (satelliteRefreshTimer) clearTimeout(satelliteRefreshTimer);
+    satelliteRefreshTimer = setTimeout(() => {
+      satelliteRefreshTimer = 0;
+      refreshSatelliteProjection(C, buildings, context);
+    }, 450);
   }
   async function openScene(context, token) {
     const sceneEl = document.getElementById("tuman3d-scene");
@@ -239,18 +270,8 @@
       viewer.scene.globe.depthTestAgainstTerrain = true;
       viewer.scene.globe.enableLighting = true;
       viewer.scene.screenSpaceCameraController.enableCollisionDetection = true;
-      const satelliteUrl = await preloadSatelliteImage(context);
       const terrain = await C.createWorldTerrainAsync({requestVertexNormals:true,requestWaterMask:true});
       viewer.terrainProvider = terrain;
-      const imagery = await C.IonImageryProvider.fromAssetId(2);
-      viewer.imageryLayers.addImageryProvider(imagery);
-      try {
-        const buildings = await C.createOsmBuildingsAsync();
-        buildings.customShader = createSatelliteDrape(C, context, satelliteUrl);
-        viewer.scene.primitives.add(buildings);
-      } catch (e) {
-        console.warn("OSM 3D buildings / satellite projection unavailable:", e);
-      }
       let height=0;
       try {
         const sampled=await C.sampleTerrainMostDetailed(terrain,[C.Cartographic.fromDegrees(context.lon,context.lat)]);
@@ -260,10 +281,26 @@
         destination:C.Cartesian3.fromDegrees(context.lon,context.lat,height+1.8),
         orientation:{heading:0,pitch:0,roll:0}
       });
+      // Wait for the current camera's complete satellite image before the first building frame.
+      const initialBounds = getVisibleSatelliteBounds(C, viewer, context);
+      const satelliteUrl = await preloadSatelliteImage(initialBounds);
+      const imagery = await C.IonImageryProvider.fromAssetId(2);
+      viewer.imageryLayers.addImageryProvider(imagery);
+      let buildings = null;
+      try {
+        buildings = await C.createOsmBuildingsAsync();
+        buildings.customShader = createSatelliteDrape(C, initialBounds, satelliteUrl);
+        viewer.scene.primitives.add(buildings);
+        viewer.camera.percentageChanged = 0.08;
+        if (cameraChangedRemove) cameraChangedRemove();
+        cameraChangedRemove = viewer.camera.changed.addEventListener(() => scheduleSatelliteRefresh(C, buildings, context));
+      } catch (e) {
+        console.warn("OSM 3D buildings / satellite projection unavailable:", e);
+      }
       const lines=addFrontLine(C,context.view,context.grid,viewer);
       startControls(C,viewer,status);
       document.getElementById("tuman3d-lock").onclick=()=>sceneEl.requestPointerLock && sceneEl.requestPointerLock();
-      setStatus("3D-осмотр готов. Линия фронта: "+lines+" сегм. Нажми «Захватить мышь» для управления от первого лица.");
+      setStatus("3D-осмотр готов. Спутниковая проекция охватывает область камеры и обновляется при перемещении. Линия фронта: "+lines+" сегм.");
       viewer.scene.requestRender();
     } catch (err) {
       console.error("Tuman 3D inspection:",err);
