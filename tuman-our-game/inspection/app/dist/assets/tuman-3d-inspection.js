@@ -1,8 +1,8 @@
 (() => {
   const TOKEN_KEY = "tuman.cesiumToken";
   let menu = null, panel = null, viewer = null, frame = 0, keys = new Set(), active = false;
-  let satelliteObjectUrls = [], satellitePostRenderRemove = null, satelliteLastBounds = null, satelliteLastCamera = null, satelliteRequestId = 0;
-  let pointerMove = null, keyDown = null, keyUp = null, satelliteObjectUrl = null, satelliteRefreshTimer = 0, satelliteRefreshBusy = false, satelliteRefreshPending = false, cameraChangedRemove = null;
+  let satelliteObjectUrls = [], satellitePostRenderRemove = null, satelliteLastBounds = null, satelliteLastCamera = null, satelliteRequestId = 0, satelliteCurrentImageUrl = null;
+  let pointerMove = null, keyDown = null, keyUp = null, satelliteRefreshTimer = 0;
   const css = [
     '#tuman3d-menu{position:fixed;z-index:10001;min-width:176px;padding:6px;background:#151b20;border:1px solid #59634d;border-radius:8px;box-shadow:0 12px 32px #0009}',
     '#tuman3d-menu button,#tuman3d-toolbar button,#tuman3d-token button{font:600 13px Arial,sans-serif;cursor:pointer;border:1px solid #68764f;border-radius:6px;background:#34452d;color:#f3eedc;padding:9px 13px}',
@@ -225,26 +225,21 @@
   }
   async function refreshSatelliteProjection(C, buildings, context) {
     if (!viewer || !buildings) return;
-    if (satelliteRefreshBusy) { satelliteRefreshPending = true; return; }
-    satelliteRefreshBusy = true;
     const requestId = ++satelliteRequestId;
+    const bounds = getVisibleSatelliteBounds(C, viewer, context);
+    // Apply immediately using the last available image while the next image streams.
+    const immediateUrl = satelliteCurrentImageUrl || satelliteImageUrl(bounds);
+    buildings.customShader = createSatelliteDrape(C, bounds, immediateUrl);
+    satelliteLastBounds = bounds;
+    viewer.scene.requestRender();
     try {
-      const bounds = getVisibleSatelliteBounds(C, viewer, context);
-      const url = await preloadSatelliteImage(bounds);
+      const loadedUrl = await preloadSatelliteImage(bounds);
       if (!viewer || !buildings || requestId !== satelliteRequestId) return;
-      buildings.customShader = createSatelliteDrape(C, bounds, url);
-      satelliteLastBounds = bounds;
+      satelliteCurrentImageUrl = loadedUrl;
+      buildings.customShader = createSatelliteDrape(C, bounds, loadedUrl);
       viewer.scene.requestRender();
-      setStatus("Спутниковая проекция обновлена для текущей области видимости.");
     } catch (error) {
       console.warn("Satellite projection refresh failed:", error);
-      setStatus("Спутниковая проекция временно не обновилась; предыдущая текстура сохранена.");
-    } finally {
-      satelliteRefreshBusy = false;
-      if (satelliteRefreshPending) {
-        satelliteRefreshPending = false;
-        scheduleSatelliteRefresh(C, buildings, context);
-      }
     }
   }
   function satelliteBoundsChanged(previous, next) {
@@ -278,7 +273,7 @@
     satelliteRefreshTimer = setTimeout(() => {
       satelliteRefreshTimer = 0;
       refreshSatelliteProjection(C, buildings, context);
-    }, 450);
+    }, 80);
   }
   async function openScene(context, token) {
     const sceneEl = document.getElementById("tuman3d-scene");
@@ -309,9 +304,10 @@
         destination:C.Cartesian3.fromDegrees(context.lon,context.lat,height+1.8),
         orientation:{heading:0,pitch:0,roll:0}
       });
-      // Wait for the current camera's complete satellite image before the first building frame.
+      // Create the shader immediately; Cesium loads the image texture asynchronously.
       const initialBounds = getVisibleSatelliteBounds(C, viewer, context);
-      const satelliteUrl = await preloadSatelliteImage(initialBounds);
+      const satelliteUrl = satelliteImageUrl(initialBounds);
+      satelliteCurrentImageUrl = satelliteUrl;
       const imagery = await C.IonImageryProvider.fromAssetId(2);
       viewer.imageryLayers.addImageryProvider(imagery);
       let buildings = null;
