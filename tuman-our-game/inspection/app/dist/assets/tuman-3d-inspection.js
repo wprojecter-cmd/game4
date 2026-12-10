@@ -310,9 +310,10 @@
         destination:C.Cartesian3.fromDegrees(context.lon,context.lat,height+1.8),
         orientation:{heading:0,pitch:0,roll:0}
       });
-      // Create the shader immediately; Cesium loads the image texture asynchronously.
+      // Fetch and decode the first image as a CORS-safe blob URL before attaching the shader.
+      // Passing the ArcGIS URL directly to TextureUniform can fail silently in Cesium's texture loader.
       const initialBounds = getVisibleSatelliteBounds(C, viewer, context);
-      const satelliteUrl = satelliteImageUrl(initialBounds);
+      const satelliteUrl = await preloadSatelliteImage(initialBounds);
       satelliteCurrentImageUrl = satelliteUrl;
       const imagery = await C.IonImageryProvider.fromAssetId(2);
       viewer.imageryLayers.addImageryProvider(imagery);
