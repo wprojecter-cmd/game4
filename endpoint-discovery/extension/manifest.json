@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Endpoint Discovery Bridge",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Starts and stops authorized metadata capture from Endpoint Discovery.",
-  "permissions": ["storage", "webRequest", "tabs"],
+  "permissions": ["storage", "webRequest", "tabs", "scripting"],
   "host_permissions": ["http://*/*", "https://*/*"],
   "background": {"service_worker": "background.js"},
   "action": {"default_popup": "popup.html"}
