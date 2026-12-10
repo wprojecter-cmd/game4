@@ -59,11 +59,11 @@
       if (!document.querySelector('link[data-tuman-cesium]')) {
         const link = document.createElement("link");
         link.rel = "stylesheet"; link.dataset.tumanCesium = "1";
-        link.href = "https://cesium.com/downloads/cesiumjs/releases/1.124/Build/Cesium/Widgets/widgets.css";
+        link.href = "https://cesium.com/downloads/cesiumjs/releases/1.130/Build/Cesium/Widgets/widgets.css";
         document.head.appendChild(link);
       }
       const script = document.createElement("script");
-      script.src = "https://cesium.com/downloads/cesiumjs/releases/1.124/Build/Cesium/Cesium.js";
+      script.src = "https://cesium.com/downloads/cesiumjs/releases/1.130/Build/Cesium/Cesium.js";
       script.onload = () => window.Cesium ? resolve(window.Cesium) : reject(new Error("CesiumJS не создал глобальный объект."));
       script.onerror = () => reject(new Error("Не удалось загрузить CesiumJS. Проверь подключение к интернету."));
       document.head.appendChild(script);
@@ -346,7 +346,7 @@
       const lines=addFrontLine(C,context.view,context.grid,viewer);
       startControls(C,viewer,status);
       document.getElementById("tuman3d-lock").onclick=()=>sceneEl.requestPointerLock && sceneEl.requestPointerLock();
-      setStatus("3D-осмотр готов. Фотограмметрические 3D Tiles Google загружены (при наличии покрытия). Линия фронта: "+lines+" сегм.");
+      setStatus("3D-осмотр готов. Спутниковые текстуры подключены к OSM 3D-зданиям. Линия фронта: "+lines+" сегм.");
       viewer.scene.requestRender();
     } catch (err) {
       console.error("Tuman 3D inspection:",err);
