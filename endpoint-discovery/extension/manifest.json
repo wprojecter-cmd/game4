@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Endpoint Discovery Bridge",
+  "version": "1.0.0",
+  "description": "Captures request metadata from a host you explicitly allow.",
+  "permissions": [
+    "storage",
+    "webRequest"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html"
+  }
+}
