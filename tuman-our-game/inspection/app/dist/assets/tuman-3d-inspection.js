@@ -1,6 +1,7 @@
 (() => {
   const TOKEN_KEY = "tuman.cesiumToken";
   let menu = null, panel = null, viewer = null, frame = 0, keys = new Set(), active = false;
+  let satelliteObjectUrls = [], satellitePostRenderRemove = null, satelliteLastBounds = null, satelliteLastCamera = null, satelliteRequestId = 0;
   let pointerMove = null, keyDown = null, keyUp = null, satelliteObjectUrl = null, satelliteRefreshTimer = 0, satelliteRefreshBusy = false, satelliteRefreshPending = false, cameraChangedRemove = null;
   const css = [
     '#tuman3d-menu{position:fixed;z-index:10001;min-width:176px;padding:6px;background:#151b20;border:1px solid #59634d;border-radius:8px;box-shadow:0 12px 32px #0009}',
@@ -176,8 +177,7 @@
     const image = new Image();
     image.src = objectUrl;
     await image.decode();
-    if (satelliteObjectUrl) URL.revokeObjectURL(satelliteObjectUrl);
-    satelliteObjectUrl = objectUrl;
+    satelliteObjectUrls.push(objectUrl);
     return objectUrl;
   }
   function createSatelliteDrape(C, bounds, imageUrl) {
@@ -227,11 +227,13 @@
     if (!viewer || !buildings) return;
     if (satelliteRefreshBusy) { satelliteRefreshPending = true; return; }
     satelliteRefreshBusy = true;
+    const requestId = ++satelliteRequestId;
     try {
       const bounds = getVisibleSatelliteBounds(C, viewer, context);
       const url = await preloadSatelliteImage(bounds);
-      if (!viewer || !buildings) return;
+      if (!viewer || !buildings || requestId !== satelliteRequestId) return;
       buildings.customShader = createSatelliteDrape(C, bounds, url);
+      satelliteLastBounds = bounds;
       viewer.scene.requestRender();
       setStatus("Спутниковая проекция обновлена для текущей области видимости.");
     } catch (error) {
@@ -244,6 +246,32 @@
         scheduleSatelliteRefresh(C, buildings, context);
       }
     }
+  }
+  function satelliteBoundsChanged(previous, next) {
+    if (!previous) return true;
+    const oldW=Math.max(0.001,previous.east-previous.west), oldH=Math.max(0.001,previous.north-previous.south);
+    const newW=Math.max(0.001,next.east-next.west), newH=Math.max(0.001,next.north-next.south);
+    const oldLon=(previous.west+previous.east)/2, oldLat=(previous.south+previous.north)/2;
+    const newLon=(next.west+next.east)/2, newLat=(next.south+next.north)/2;
+    return Math.abs(newLon-oldLon)>oldW*0.12 ||
+      Math.abs(newLat-oldLat)>oldH*0.12 ||
+      Math.abs(newW-oldW)/oldW>0.12 ||
+      Math.abs(newH-oldH)/oldH>0.12;
+  }
+  function trackSatelliteCamera(C, buildings, context) {
+    if (!viewer || !buildings) return;
+    const camera=viewer.camera, position=camera.positionWC;
+    const height=camera.positionCartographic ? camera.positionCartographic.height : 0;
+    const signature=[
+      position.x.toFixed(1),position.y.toFixed(1),position.z.toFixed(1),
+      camera.heading.toFixed(4),camera.pitch.toFixed(4),camera.roll.toFixed(4),
+      height.toFixed(1),camera.frustum.fov ? camera.frustum.fov.toFixed(5) : "",
+      camera.frustum.near.toFixed(2),camera.frustum.far.toFixed(1)
+    ].join("|");
+    if (signature===satelliteLastCamera) return;
+    satelliteLastCamera=signature;
+    const bounds=getVisibleSatelliteBounds(C,viewer,context);
+    if (satelliteBoundsChanged(satelliteLastBounds,bounds)) scheduleSatelliteRefresh(C,buildings,context);
   }
   function scheduleSatelliteRefresh(C, buildings, context) {
     if (satelliteRefreshTimer) clearTimeout(satelliteRefreshTimer);
@@ -291,9 +319,10 @@
         buildings = await C.createOsmBuildingsAsync();
         buildings.customShader = createSatelliteDrape(C, initialBounds, satelliteUrl);
         viewer.scene.primitives.add(buildings);
-        viewer.camera.percentageChanged = 0.08;
-        if (cameraChangedRemove) cameraChangedRemove();
-        cameraChangedRemove = viewer.camera.changed.addEventListener(() => scheduleSatelliteRefresh(C, buildings, context));
+        satelliteLastBounds = initialBounds;
+        satelliteLastCamera = null;
+        if (satellitePostRenderRemove) satellitePostRenderRemove();
+        satellitePostRenderRemove = viewer.scene.postRender.addEventListener(() => trackSatelliteCamera(C, buildings, context));
       } catch (e) {
         console.warn("OSM 3D buildings / satellite projection unavailable:", e);
       }
@@ -325,7 +354,8 @@
   function closePanel() {
     stopControls();
     if (viewer) { viewer.destroy(); viewer=null; }
-    if (satelliteObjectUrl) { URL.revokeObjectURL(satelliteObjectUrl); satelliteObjectUrl=null; }
+    satelliteObjectUrls.forEach(url => URL.revokeObjectURL(url));
+    satelliteObjectUrls=[];
     if (panel) { panel.remove(); panel=null; }
   }
   function showPanel(context) {
