@@ -134,6 +134,64 @@
     frame = requestAnimationFrame(tick);
     status.textContent = "WASD — движение · мышь — обзор · Shift — быстрее. Нажми «Захватить мышь».";
   }
+  function createSatelliteDrape(C, context) {
+    // A local satellite patch is projected in geographic coordinates onto OSM building meshes.
+    const latSpan = 0.018;
+    const lonSpan = latSpan / Math.max(0.25, Math.cos(context.lat * Math.PI / 180));
+    const bounds = {
+      west: context.lon - lonSpan / 2,
+      south: context.lat - latSpan / 2,
+      east: context.lon + lonSpan / 2,
+      north: context.lat + latSpan / 2
+    };
+    const params = new URLSearchParams({
+      bbox: [bounds.west,bounds.south,bounds.east,bounds.north].join(","),
+      bboxSR: "4326", imageSR: "4326", size: "2048,2048",
+      format: "jpg", f: "image"
+    });
+    const imageUrl = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?" + params.toString();
+    return new C.CustomShader({
+      mode: C.CustomShaderMode.MODIFY_MATERIAL,
+      uniforms: {
+        u_satellite: {
+          type: C.UniformType.SAMPLER_2D,
+          value: new C.TextureUniform({url:imageUrl,repeat:false,maximumAnisotropy:8})
+        },
+        u_geoBounds: {
+          type: C.UniformType.VEC4,
+          value: new C.Cartesian4(bounds.west,bounds.south,bounds.east,bounds.north)
+        }
+      },
+      fragmentShaderText: `
+        const float WGS84_A = 6378137.0;
+        const float WGS84_E2 = 0.00669437999014;
+        void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
+          vec3 p = fsInput.attributes.positionWC;
+          float lon = atan(p.y, p.x);
+          float horizontal = length(p.xy);
+          float lat = atan(p.z, horizontal * (1.0 - WGS84_E2));
+          for (int i = 0; i < 5; i++) {
+            float s = sin(lat);
+            float n = WGS84_A / sqrt(1.0 - WGS84_E2 * s * s);
+            float h = horizontal / max(0.000001, cos(lat)) - n;
+            lat = atan(p.z, horizontal * (1.0 - WGS84_E2 * n / (n + h)));
+          }
+          float lonDeg = degrees(lon);
+          float latDeg = degrees(lat);
+          vec2 uv = vec2(
+            (lonDeg - u_geoBounds.x) / (u_geoBounds.z - u_geoBounds.x),
+            (latDeg - u_geoBounds.y) / (u_geoBounds.w - u_geoBounds.y)
+          );
+          if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
+            vec3 aerial = texture(u_satellite, uv).rgb;
+            vec3 aerialLinear = pow(max(aerial, vec3(0.0)), vec3(2.2));
+            material.diffuse = mix(material.diffuse, aerialLinear, 0.9);
+            material.roughness = max(material.roughness, 0.82);
+          }
+        }
+      `
+    });
+  }
   async function openScene(context, token) {
     const sceneEl = document.getElementById("tuman3d-scene");
     const status = document.getElementById("tuman3d-status");
@@ -156,7 +214,7 @@
       viewer.terrainProvider = terrain;
       const imagery = await C.IonImageryProvider.fromAssetId(2);
       viewer.imageryLayers.addImageryProvider(imagery);
-      try { viewer.scene.primitives.add(await C.createOsmBuildingsAsync()); } catch (e) { console.warn("OSM 3D buildings unavailable:",e); }
+      try {\n        const buildings = await C.createOsmBuildingsAsync();\n        buildings.customShader = createSatelliteDrape(C, context);\n        viewer.scene.primitives.add(buildings);\n      } catch (e) { console.warn("OSM 3D buildings / satellite projection unavailable:",e); }
       let height=0;
       try {
         const sampled=await C.sampleTerrainMostDetailed(terrain,[C.Cartographic.fromDegrees(context.lon,context.lat)]);
